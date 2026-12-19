@@ -13,8 +13,8 @@ gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 
 The debug APK is located at app/build/outputs/apk/debug/app-debug.apk.
 CI builds the same tasks for development commits and uploads the debug
-APK as a workflow artifact when they pass. A debug APK is for testing,
-not a signed production release. No Gradle wrapper is included yet.
+APK as a workflow artifact after they pass and the APK signature is verified. A debug APK is for testing,
+not a signed production release. Until a continuous development signing key is configured, fresh CI runners may produce different debug certificates. If an update fails due to a signing conflict, uninstall the old preview (this deletes its local data) before installing the new APK. Extract the ZIP first and open the APK directly. No Gradle wrapper is included yet.
 
 For a local USB-connected test device (USB debugging enabled):
 
@@ -22,7 +22,7 @@ For a local USB-connected test device (USB debugging enabled):
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Test SAML pre-authentication (alpha02)
+## Test SAML pre-authentication (alpha03)
 
 Use an authorized lab FortiGate configured for IPsec IKEv2 with SAML:
 
@@ -43,6 +43,8 @@ Use an authorized lab FortiGate configured for IPsec IKEv2 with SAML:
 No VpnService consent or routing is performed. Unit tests use synthetic
 credentials and reserved example hostnames, a fake HTTPS connection and
 local loopback sockets only. The diagnostic is not a production VPN.
+
+An error prefix such as DNS, TCP_CONNECT, TLS_CERT, TLS_HANDSHAKE, TIMEOUT, HTTP_EOF, or HTTP_PROTOCOL identifies the failed stage without exposing secrets. Keep TLS verification enabled.
 
 For a bug report, provide the app version, Android version, FortiOS version,
 SSO provider, and the exact redacted app status. Never include browser URLs,

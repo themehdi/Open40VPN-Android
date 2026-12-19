@@ -83,7 +83,7 @@ private fun ProfileScreen(model: SamlDiagnosticViewModel, launchBrowser: (URI) -
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Open40VPN", style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.SemiBold)
-                Text("Android 0.1.0-alpha02", style = MaterialTheme.typography.bodyMedium,
+                Text("Android 0.1.0-alpha03", style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Card(colors = CardDefaults.cardColors(
