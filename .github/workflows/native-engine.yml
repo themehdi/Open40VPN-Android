@@ -1,0 +1,51 @@
+name: Native engine feasibility
+
+on:
+  push:
+    branches: [native-engine]
+    paths:
+      - 'native/strongswan/**'
+      - '.github/workflows/native-engine.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: strongswan/strongswan
+          ref: 228782df3a1f6bace4fb3f1fa691fa88cec404ab
+          path: .native-deps/strongswan
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: openssl/openssl
+          ref: 938b2b47eb2a7c2d12fd0f23aa14b560249883ca
+          path: .native-deps/openssl
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'ndk;27.3.13750724'
+      - name: Install upstream build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool pkg-config gcc g++ make perl python3 flex bison gperf libgmp-dev libssl-dev jq
+      - name: Compile and inspect Android native libraries
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.3.13750724"
+          bash native/strongswan/build-native.sh .native-deps/strongswan .native-deps/openssl "$RUNNER_TEMP/native-output"
+      - name: Summary
+        run: |
+          echo "Upstream native ARM64/x86_64 feasibility build passed. No libraries or APK were distributed." >> "$GITHUB_STEP_SUMMARY"
