@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [development]
+    branches: [development, ike-integration]
   pull_request:
     branches: [main, development]
   workflow_dispatch:
@@ -48,6 +48,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk"
           sha256sum "$apk"
       - name: Upload development APK
+        if: github.ref == 'refs/heads/development'
         uses: actions/upload-artifact@v4
         with:
           name: open40vpn-android-debug
