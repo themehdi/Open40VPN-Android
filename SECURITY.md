@@ -6,9 +6,11 @@ feature if enabled, or contact the maintainer privately. Do not post real
 VPN URLs containing SAML queries, token IDs, PSKs, passwords or employer
 network details to public issues.
 
-The first integration must retain platform certificate and hostname
-validation, restrict bootstrap redirects to the configured gateway,
-bind the callback listener to loopback only, and avoid persisting or logging
-authentication secrets. No insecure TLS option is planned. Callback parsing
+The diagnostic uses platform certificate and hostname
+validation, does not automatically follow HTTPS bootstrap redirects, restricts the
+start URL to the configured gateway, binds the callback listener to IPv4 loopback
+only, and does not persist or log callback credentials. A per-installation UID
+is stored in private preferences. The external browser may retain authentication
+URLs in its own history; never share those URLs. No insecure TLS option is planned. Callback parsing
 alone is not authentication; the IKE peer must validate the token and
-authenticate itself. Do not deploy until the device and gateway tests pass.
+authenticate itself. No VPN engine is integrated. Do not deploy for traffic protection until the device and gateway tests pass.

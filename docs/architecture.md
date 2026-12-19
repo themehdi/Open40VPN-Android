@@ -10,7 +10,7 @@ libipsec as the foundation for this engine.
 | Part | Selected direction | Status |
 | --- | --- | --- |
 | Android UI | Kotlin, Jetpack Compose, Material 3 | Profile prototype |
-| FortiGate SAML pre-auth | Platform TLS, external browser, loopback callback | Protocol helpers only |
+| FortiGate SAML pre-auth | Platform TLS, external browser, loopback callback | Pre-auth diagnostic implemented; gateway/device validation pending |
 | IKEv2/IPsec | strongSwan Android/JNI + libipsec | Not integrated |
 | FortiGate SSL VPN | libopenconnect + Android TUN bridge | Research |
 | Ordinary IKEv2 | strongSwan | Planned |
@@ -19,21 +19,23 @@ The IPsec pre-auth request is based on the Linux implementation: HTTPS POST
 to /saml_login? with UID and REDIRECT_PORT, then validate the gateway's
 /saml start URL and receive tokenid via an ephemeral loopback HTTP callback.
 The 32-hex UID is the intended EAP identity and the token is the ephemeral
-EAP password. The sample code does not transmit either yet. Gateway URL
+EAP password. The diagnostic sends the UID to the configured gateway over HTTPS and discards the callback token after parsing it. It does not start IKE. Gateway URL
 validation rejects a different host/port, non-HTTPS or unexpected path/query.
 Only ASCII DNS names and IPv4 are accepted in this first profile model.
 
 ## Integration milestones
 
-1. Android UI, protocol parsing/validation, build and unit tests (this branch).
-2. Implement cancellable bootstrap over platform TLS with no automatic
-   redirects; bind a single-use listener to 127.0.0.1 on a random port before
-   POST. Open the trusted start URL in the external browser. Bound request
-   sizes/timeouts and shut the listener down on cancellation or completion.
-   No browser passwords in the app. Validate on a test FortiGate with Entra ID.
+1. Android UI, protocol parsing/validation, build and unit tests (alpha01; CI passed).
+2. The alpha02 diagnostic implements cancellable bootstrap over platform TLS with no automatic
+   redirects, binds a single-use listener to 127.0.0.1 on a random port before
+   POST, and opens the validated URL in an external browser. It bounds request
+   sizes/timeouts and closes the listener on cancellation or completion.
+   Only the per-installation UID is retained in private app preferences; returned
+   credentials are discarded. No browser passwords in the app. Validate on a test FortiGate with Entra ID.
    The known callback format has no nonce; loopback is not proof of identity.
    Treat credentials as untrusted until peer verification and investigate
-   session binding/replay with the test gateway.
+   session binding/replay with the test gateway. The diagnostic never reports a
+   VPN connection or hands credentials to an IKE engine.
 3. Pin and review strongSwan sources. Adapt the Android JNI service, including
    FortiGate compatibility and PSK + EAP where required (stock Android
    strongSwan client does not offer PSK authentication). Verify authenticated

@@ -22,6 +22,28 @@ For a local USB-connected test device (USB debugging enabled):
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The preview accepts a gateway and SAML port and checks the input locally.
-It does not contact the gateway, request VPN consent or route traffic yet.
-Unit tests use synthetic credentials and reserved example hostnames.
+## Test SAML pre-authentication (alpha02)
+
+Use an authorized lab FortiGate configured for IPsec IKEv2 with SAML:
+
+1. Open the app and enter the gateway hostname and configured SAML port
+   (default 1001). Tap **Test SAML sign-in**. The app contacts only the
+   configured gateway over verified HTTPS. A private enterprise CA is not
+   supported by this preview unless it is trusted by the platform app policy.
+2. If the bootstrap succeeds, tap **Open sign-in browser**. Complete the
+   normal identity-provider sign-in, including MFA if required.
+3. Return to the app. **SAML callback received** means the callback format
+   was accepted, not that SSO or a VPN tunnel has been independently verified.
+   The diagnostic discards the returned token and username.
+4. Test Cancel, certificate errors, an invalid port and a timed-out session.
+   Do not share screenshots of browser URLs or credentials, as the external
+   browser may retain callback URLs in its history. Closing the app or
+   process termination can end the test.
+
+No VpnService consent or routing is performed. Unit tests use synthetic
+credentials and reserved example hostnames, a fake HTTPS connection and
+local loopback sockets only. The diagnostic is not a production VPN.
+
+For a bug report, provide the app version, Android version, FortiOS version,
+SSO provider, and the exact redacted app status. Never include browser URLs,
+UIDs, token IDs, PSKs, or passwords.

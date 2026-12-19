@@ -3,6 +3,8 @@
 package io.github.themehdi.open40vpn.android
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,26 +28,26 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
+import java.net.URI
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val model = ViewModelProvider(this)[SamlDiagnosticViewModel::class.java]
         setContent {
             val colors = if (isSystemInDarkTheme()) {
                 darkColorScheme(primary = Color(0xFF84D5C7), surface = Color(0xFF111B23))
@@ -54,7 +56,10 @@ class MainActivity : ComponentActivity() {
             }
             MaterialTheme(colorScheme = colors) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    ProfileScreen()
+                    ProfileScreen(model) { url ->
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toASCIIString()))
+                            .addCategory(Intent.CATEGORY_BROWSABLE))
+                    }
                 }
             }
         }
@@ -62,12 +67,8 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ProfileScreen() {
-    var host by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf(GatewayProfile.DEFAULT_SAML_PORT.toString()) }
-    var feedback by remember { mutableStateOf<String?>(null) }
-    var valid by remember { mutableStateOf(false) }
-
+private fun ProfileScreen(model: SamlDiagnosticViewModel, launchBrowser: (URI) -> Unit) {
+    val phase = model.phase
     Column(
         modifier = Modifier.fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -82,7 +83,7 @@ private fun ProfileScreen() {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Open40VPN", style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.SemiBold)
-                Text("Android 0.1.0-alpha01", style = MaterialTheme.typography.bodyMedium,
+                Text("Android 0.1.0-alpha02", style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Card(colors = CardDefaults.cardColors(
@@ -91,7 +92,7 @@ private fun ProfileScreen() {
                 Column(Modifier.fillMaxWidth().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Not connected", style = MaterialTheme.typography.titleLarge)
-                    Text("Development preview. The VPN tunnel is not available yet.",
+                    Text("Development preview. SAML sign-in test only; no traffic is protected.",
                         style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -99,8 +100,9 @@ private fun ProfileScreen() {
             Text("IKEv2 / SAML (SSO)", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedTextField(
-                value = host,
-                onValueChange = { host = it.take(253); feedback = null; valid = false },
+                value = model.gateway,
+                onValueChange = model::updateGateway,
+                enabled = !model.busy,
                 label = { Text("Gateway") },
                 placeholder = { Text("vpn.example.com") },
                 singleLine = true,
@@ -108,32 +110,40 @@ private fun ProfileScreen() {
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
-                value = port,
-                onValueChange = { port = it.take(5); feedback = null; valid = false },
+                value = model.port,
+                onValueChange = model::updatePort,
+                enabled = !model.busy,
                 label = { Text("SAML port") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
             )
-            Button(
-                onClick = {
-                    try {
-                        GatewayProfile.parse(host, port)
-                        valid = true
-                        feedback = "Profile is valid. No connection was attempted."
-                    } catch (e: IllegalArgumentException) {
-                        valid = false
-                        feedback = e.message ?: "Invalid profile."
-                    }
-                },
-                enabled = host.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Validate profile")
+            when (phase) {
+                SamlPhase.BOOTSTRAPPING, SamlPhase.WAITING -> Unit
+                SamlPhase.READY -> {
+                    Button(
+                        onClick = { model.openBrowser(launchBrowser) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Open sign-in browser") }
+                }
+                else -> {
+                    Button(
+                        onClick = model::start,
+                        enabled = model.gateway.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Test SAML sign-in") }
+                }
             }
-            feedback?.let {
-                Text(it, color = if (valid) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.error,
+            if (model.busy) {
+                OutlinedButton(
+                    onClick = model::cancel,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Cancel") }
+            }
+            model.message?.let {
+                Text(it,
+                    color = if (phase == SamlPhase.FAILED) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(4.dp))

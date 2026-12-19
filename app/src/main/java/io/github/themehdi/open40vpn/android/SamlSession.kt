@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mehdi and Open40VPN contributors
+package io.github.themehdi.open40vpn.android
+
+/** Owns a single listener from before the HTTPS POST through callback receipt. */
+internal class SamlSession(
+    private val transport: SamlBootstrapTransport = HttpsSamlBootstrapTransport(),
+    private val listenerFactory: () -> LoopbackCallback = { LoopbackCallback() }
+) : AutoCloseable {
+    private val lock = Any()
+    @Volatile private var closed = false
+    private var callback: LoopbackCallback? = null
+    private var ready = false
+    private var started = false
+
+    fun prepare(profile: GatewayProfile, uid: String): SamlStart {
+        val listener = synchronized(lock) {
+            if (closed || started) throw SamlFailure("SAML session is not available.")
+            started = true
+            listenerFactory().also { callback = it }
+        }
+        try {
+            val request = SamlProtocol.bootstrapRequest(profile, uid, listener.port)
+            val html = transport.fetch(request) { closed }
+            val start = SamlProtocol.parseStartUrl(html, profile)
+            synchronized(lock) {
+                if (closed) throw SamlFailure("SAML sign-in was cancelled.")
+                ready = true
+            }
+            return start
+        } catch (e: Exception) {
+            close()
+            throw e
+        }
+    }
+
+    fun receive(): SamlCredentials {
+        val listener = synchronized(lock) {
+            if (closed || !ready) throw SamlFailure("SAML session is not ready.")
+            ready = false
+            callback ?: throw SamlFailure("SAML callback is not available.")
+        }
+        try {
+            val result = listener.receive()
+            synchronized(lock) {
+                if (closed) {
+                    result.close()
+                    throw SamlFailure("SAML sign-in was cancelled.")
+                }
+            }
+            return result
+        } finally {
+            close()
+        }
+    }
+
+    override fun close() {
+        synchronized(lock) {
+            closed = true
+            ready = false
+            callback?.close()
+            callback = null
+        }
+    }
+}
