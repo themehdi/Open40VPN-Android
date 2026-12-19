@@ -112,9 +112,9 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         job = viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    // The diagnostic discards the result. Later the IKE engine
-                    // will consume it in-memory after peer authentication is configured.
-                    session.receive().use { }
+                    // Exercise the scoped handoff, but do not retain credentials
+                    // or connect until the authenticated native engine is available.
+                    session.consumeForIke { _, _, _ -> }
                 }
                 finish(session, SamlPhase.CALLBACK, "SAML callback received. No VPN tunnel is connected.")
             } catch (e: CancellationException) {
