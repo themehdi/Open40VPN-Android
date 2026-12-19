@@ -1,0 +1,24 @@
+Open40VPN for Android
+Copyright (C) 2026 Mehdi (@themehdi) and Open40VPN contributors
+
+New project code is licensed under GPL-3.0-or-later. See LICENSE.
+
+The FortiGate IPsec SAML protocol implementation is adapted from Open40VPN
+for Linux:
+https://github.com/themehdi/Open40VPN
+Copyright (C) 2026 TimeWizard007 (upstream)
+Copyright (C) 2026 Mehdi and Open40VPN contributors (modifications)
+Original upstream:
+https://github.com/TimeWizard007/fortigate-vpn-linux-gui
+The original copyright and license notices remain applicable.
+No Fortinet proprietary source code or artwork is included.
+
+Planned native engines (not bundled in this preview):
+- strongSwan (GPL-2.0-or-later; review the selected Android build's dependencies):
+  https://github.com/strongswan/strongswan
+- OpenConnect (LGPL-2.1; review the selected revision and dependencies):
+  https://gitlab.com/openconnect/openconnect
+
+AndroidX and Jetpack Compose are separate third-party dependencies; see
+their published licenses. Review native library notices, license compatibility,
+source distribution and any modifications before distributing a combined APK.
