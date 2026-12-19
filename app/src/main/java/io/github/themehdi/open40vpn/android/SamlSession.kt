@@ -12,6 +12,7 @@ internal class SamlSession(
     private var callback: LoopbackCallback? = null
     private var ready = false
     private var started = false
+    private var ikeIdentity: Pair<GatewayProfile, String>? = null
 
     fun prepare(profile: GatewayProfile, uid: String): SamlStart {
         val listener = synchronized(lock) {
@@ -25,6 +26,7 @@ internal class SamlSession(
             val start = SamlProtocol.parseStartUrl(html, profile)
             synchronized(lock) {
                 if (closed) throw SamlFailure("SAML sign-in was cancelled.")
+                ikeIdentity = profile to uid
                 ready = true
             }
             return start
@@ -54,12 +56,35 @@ internal class SamlSession(
         }
     }
 
+    /**
+     * Scoped handoff for the future IKE engine. The UID used in the bootstrap
+     * is the EAP identity; the callback username is not the EAP identity.
+     * The callback itself does not authenticate the gateway or the VPN.
+     * The consumer must copy the password into its own scoped credential store
+     * synchronously and must not log it or persist it.
+     */
+    fun consumeForIke(consumer: (GatewayProfile, String, CharArray) -> Unit) {
+        val (profile, uid) = synchronized(lock) {
+            if (closed || !ready) throw SamlFailure("SAML session is not ready.")
+            ikeIdentity ?: throw SamlFailure("SAML identity is not available.")
+        }
+        receive().use { credentials ->
+            val password = credentials.token.toCharArray()
+            try {
+                consumer(profile, uid, password)
+            } finally {
+                password.fill('\u0000')
+            }
+        }
+    }
+
     override fun close() {
         synchronized(lock) {
             closed = true
             ready = false
             callback?.close()
             callback = null
+            ikeIdentity = null
         }
     }
 }
