@@ -45,6 +45,47 @@ class SamlSessionTest {
         }
     }
 
+    @Test fun handoffUsesBootstrapUidAndClearsPasswordEvenOnConsumerFailure() {
+        var port = 0
+        val transport = SamlBootstrapTransport { request, _ ->
+            port = request.formBody.substringAfter("REDIRECT_PORT=").toInt()
+            """<script>window.location="$startUrl"</script>"""
+        }
+        val executor = Executors.newSingleThreadExecutor()
+        SamlSession(transport).use { session ->
+            try {
+                session.prepare(profile, uid)
+                var observed: CharArray? = null
+                val result = executor.submit<Boolean> {
+                    assertThrows(IllegalStateException::class.java) {
+                        session.consumeForIke { gateway, identity, password ->
+                            assertEquals(profile.host, gateway.host)
+                            assertEquals(profile.samlPort, gateway.samlPort)
+                            assertEquals(uid, identity)
+                            assertEquals(token, String(password))
+                            observed = password
+                            error("Synthetic engine failure")
+                        }
+                    }
+                    true
+                }
+                Socket("127.0.0.1", port).use { socket ->
+                    socket.soTimeout = 3000
+                    socket.getOutputStream().write(
+                        "GET /?tokenid=$token&username=other HTTP/1.1\r\nHost: localhost:$port\r\n\r\n".toByteArray()
+                    )
+                    assertTrue(socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+                        .startsWith("HTTP/1.1 200"))
+                }
+                assertTrue(result.get(3, TimeUnit.SECONDS))
+                assertTrue(observed!!.all { it == '\u0000' })
+                assertThrows(SamlFailure::class.java) { session.consumeForIke { _, _, _ -> } }
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
+
     @Test fun invalidStartClosesListener() {
         var port = 0
         val transport = SamlBootstrapTransport { request, _ ->
