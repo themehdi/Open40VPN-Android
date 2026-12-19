@@ -4,6 +4,7 @@ package io.github.themehdi.open40vpn.android
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.io.EOFException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -13,14 +14,22 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.util.Locale
-import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLHandshakeException
+
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 
 internal class SamlFailure(message: String) : IOException(message)
 
@@ -29,78 +38,72 @@ internal fun interface SamlBootstrapTransport {
 }
 
 /**
- * Normal Android/JVM HTTPS trust and hostname verification. Never follow a
- * redirect, send credentials to a different origin, or log the response.
- * The factory exists for deterministic JVM tests only.
+ * FortiGate's IPsec bootstrap uses a one-shot HTTP/1.1 POST with an empty
+ * query (the literal trailing '?'). Use the platform TLS trust store and
+ * hostname verifier. No redirects, automatic replay, cookies or HTTP cache.
+ * A base client with test-only trust roots may be supplied by JVM tests.
  */
-internal class HttpsSamlBootstrapTransport(
-    private val open: (URL) -> HttpsURLConnection = {
-        it.openConnection() as HttpsURLConnection
-    }
+internal class Http11SamlBootstrapTransport(
+    private val baseClient: OkHttpClient = OkHttpClient()
 ) : SamlBootstrapTransport {
     override fun fetch(request: BootstrapRequest, cancelled: () -> Boolean): String {
         ensureActive(cancelled)
-        if (!request.url.scheme.equals("https", true)) {
-            throw SamlFailure("The SAML service must use HTTPS.")
-        }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        val url = request.url.toASCIIString().toHttpUrlOrNull()
+        if (url == null || !url.isHttps || url.encodedPath != "/saml_login" ||
+            url.encodedQuery != "" || url.encodedUsername.isNotEmpty() ||
+            url.encodedPassword.isNotEmpty() || url.fragment != null
+        ) throw SamlFailure("Invalid HTTPS SAML bootstrap URL.")
+
         var phase = Phase.CONNECT
-        val connection = try {
-            open(request.url.toURL())
-        } catch (e: IOException) {
-            throw describe(e, phase, cancelled)
-        }
+        val client = baseClient.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .cookieJar(okhttp3.CookieJar.NO_COOKIES)
+            .cache(null)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .eventListener(object : EventListener() {
+                override fun requestHeadersStart(call: Call) { phase = Phase.SEND }
+                override fun requestBodyEnd(call: Call, byteCount: Long) { phase = Phase.RESPONSE }
+                override fun responseHeadersStart(call: Call) { phase = Phase.RESPONSE }
+                override fun responseBodyStart(call: Call) { phase = Phase.BODY }
+            })
+            .build()
+
         val body = request.formBody.toByteArray(Charsets.US_ASCII)
         try {
-            connection.instanceFollowRedirects = false
-            connection.useCaches = false
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 10_000
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", request.contentType)
-            // Match the Linux bootstrap's one-shot request behavior. Identify
-            // the actual Android client; never masquerade as FortiClient.
-            connection.setRequestProperty("User-Agent", USER_AGENT)
-            connection.setRequestProperty("Connection", "close")
-            connection.setRequestProperty("Accept-Encoding", "identity")
-            connection.setRequestProperty("Cache-Control", "no-store")
-            connection.setFixedLengthStreamingMode(body.size)
-            connection.connect()
-            ensureActive(cancelled)
-            phase = Phase.SEND
-            connection.outputStream.use { it.write(body) }
-            ensureActive(cancelled)
-            phase = Phase.RESPONSE
-            val status = connection.responseCode
-            if (status <= 0) throw SamlFailure("HTTP_PROTOCOL: no valid HTTP response from the SAML service.")
-            if (status != 200) {
-                throw SamlFailure("The SAML service returned HTTP $status.")
-            }
-            if (connection.contentLengthLong > MAX_RESPONSE_BYTES) {
-                throw SamlFailure("The SAML service response was too large.")
-            }
-            phase = Phase.BODY
-            val response = ByteArrayOutputStream()
-            val chunk = ByteArray(4096)
-            try {
-                connection.inputStream.use { input ->
-                    while (true) {
+            val post = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .header("Connection", "close")
+                .header("Accept-Encoding", "identity")
+                .post(object : RequestBody() {
+                    override fun contentType() = request.contentType.toMediaType()
+                    override fun contentLength() = body.size.toLong()
+                    override fun isOneShot() = true
+                    override fun writeTo(sink: BufferedSink) {
                         ensureActive(cancelled)
-                        if (System.nanoTime() >= deadline) throw SamlFailure("SAML request timed out.")
-                        val count = input.read(chunk)
-                        if (count < 0) break
-                        if (response.size() + count > MAX_RESPONSE_BYTES) {
-                            throw SamlFailure("The SAML service response was too large.")
-                        }
-                        response.write(chunk, 0, count)
+                        sink.write(body)
                     }
-                }
+                }).build()
+            ensureActive(cancelled)
+            client.newCall(post).execute().use { response ->
                 ensureActive(cancelled)
-                if (System.nanoTime() >= deadline) throw SamlFailure("SAML request timed out.")
-                val bytes = response.toByteArray()
-                return try {
-                    Charsets.UTF_8.newDecoder()
+                if (response.code != 200) {
+                    throw SamlFailure("The SAML service returned HTTP ${response.code}.")
+                }
+                val payload = response.body
+                if (payload.contentLength() > MAX_RESPONSE_BYTES) {
+                    throw SamlFailure("The SAML service response was too large.")
+                }
+                phase = Phase.BODY
+                val bytes = readLimited(payload.byteStream(), cancelled)
+                try {
+                    return Charsets.UTF_8.newDecoder()
                         .onMalformedInput(CodingErrorAction.REPORT)
                         .onUnmappableCharacter(CodingErrorAction.REPORT)
                         .decode(ByteBuffer.wrap(bytes)).toString()
@@ -109,8 +112,6 @@ internal class HttpsSamlBootstrapTransport(
                 } finally {
                     bytes.fill(0)
                 }
-            } finally {
-                chunk.fill(0)
             }
         } catch (e: SamlFailure) {
             throw e
@@ -118,11 +119,30 @@ internal class HttpsSamlBootstrapTransport(
             throw describe(e, phase, cancelled)
         } finally {
             body.fill(0)
-            connection.disconnect()
         }
     }
 
-    private enum class Phase(val label: String) {
+    private fun readLimited(input: java.io.InputStream, cancelled: () -> Boolean): ByteArray {
+        val response = ByteArrayOutputStream()
+        val chunk = ByteArray(4096)
+        try {
+            while (true) {
+                ensureActive(cancelled)
+                val count = input.read(chunk)
+                if (count < 0) break
+                if (response.size() + count > MAX_RESPONSE_BYTES) {
+                    throw SamlFailure("The SAML service response was too large.")
+                }
+                response.write(chunk, 0, count)
+            }
+            ensureActive(cancelled)
+            return response.toByteArray()
+        } finally {
+            chunk.fill(0)
+        }
+    }
+
+    internal enum class Phase(val label: String) {
         CONNECT("establishing the HTTPS connection"),
         SEND("sending the SAML request"),
         RESPONSE("waiting for the HTTP response"),
@@ -131,7 +151,7 @@ internal class HttpsSamlBootstrapTransport(
 
     /** Report actionable, fixed descriptions. Never expose exception messages,
      * addresses, request bodies, tokens, or certificate details in the UI. */
-    private fun describe(error: IOException, phase: Phase, cancelled: () -> Boolean): SamlFailure {
+    internal fun describe(error: IOException, phase: Phase, cancelled: () -> Boolean): SamlFailure {
         if (cancelled()) return SamlFailure("SAML sign-in was cancelled.")
         val causes = generateSequence<Throwable>(error) { it.cause }.take(8).toList()
         fun has(type: Class<*>) = causes.any(type::isInstance)
@@ -151,7 +171,7 @@ internal class HttpsSamlBootstrapTransport(
                 "TCP_ROUTE: no route to the gateway. Check the phone's network."
             has(ConnectException::class.java) ->
                 "TCP_CONNECT: could not connect to the SAML port. Check reachability and firewall policy."
-            has(SocketTimeoutException::class.java) ->
+            has(SocketTimeoutException::class.java) || has(InterruptedIOException::class.java) ->
                 "TIMEOUT: timed out while ${phase.label}."
             has(EOFException::class.java) || descriptions.any { "unexpected end of stream" in it || "unexpected eof" in it } ->
                 "HTTP_EOF: the server closed the connection early while ${phase.label}."
@@ -168,7 +188,7 @@ internal class HttpsSamlBootstrapTransport(
     }
 
     companion object {
-        internal const val USER_AGENT = "open40vpn/0.1.0-alpha03 (Android)"
+        internal const val USER_AGENT = "open40vpn/0.1.0-alpha04"
         internal const val MAX_RESPONSE_BYTES = 256 * 1024
         private fun ensureActive(cancelled: () -> Boolean) {
             if (cancelled()) throw SamlFailure("SAML sign-in was cancelled.")

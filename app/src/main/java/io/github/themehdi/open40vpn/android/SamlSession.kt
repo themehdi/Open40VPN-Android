@@ -4,7 +4,7 @@ package io.github.themehdi.open40vpn.android
 
 /** Owns a single listener from before the HTTPS POST through callback receipt. */
 internal class SamlSession(
-    private val transport: SamlBootstrapTransport = HttpsSamlBootstrapTransport(),
+    private val transport: SamlBootstrapTransport = Http11SamlBootstrapTransport(),
     private val listenerFactory: () -> LoopbackCallback = { LoopbackCallback() }
 ) : AutoCloseable {
     private val lock = Any()

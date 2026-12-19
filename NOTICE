@@ -22,3 +22,8 @@ Planned native engines (not bundled in this preview):
 AndroidX and Jetpack Compose are separate third-party dependencies; see
 their published licenses. Review native library notices, license compatibility,
 source distribution and any modifications before distributing a combined APK.
+
+OkHttp and Okio (Apache License 2.0) are used for HTTPS transport.
+https://github.com/square/okhttp
+https://github.com/square/okio
+https://www.apache.org/licenses/LICENSE-2.0

@@ -22,7 +22,7 @@ For a local USB-connected test device (USB debugging enabled):
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Test SAML pre-authentication (alpha03)
+## Test SAML pre-authentication (alpha04)
 
 Use an authorized lab FortiGate configured for IPsec IKEv2 with SAML:
 
@@ -41,8 +41,9 @@ Use an authorized lab FortiGate configured for IPsec IKEv2 with SAML:
    process termination can end the test.
 
 No VpnService consent or routing is performed. Unit tests use synthetic
-credentials and reserved example hostnames, a fake HTTPS connection and
-local loopback sockets only. The diagnostic is not a production VPN.
+credentials, reserved example hostnames and local TLS/loopback servers only.
+Alpha04 explicitly uses HTTP/1.1 and tests the literal request target,
+fixed-length form body, certificate validation and no automatic replay. The diagnostic is not a production VPN.
 
 An error prefix such as DNS, TCP_CONNECT, TLS_CERT, TLS_HANDSHAKE, TIMEOUT, HTTP_EOF, or HTTP_PROTOCOL identifies the failed stage without exposing secrets. Keep TLS verification enabled.
 
