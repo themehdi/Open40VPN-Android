@@ -23,12 +23,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+          cache-read-only: ${{ github.event_name != 'push' || github.ref_name != 'development' }}
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: "platform-tools platforms;android-36 build-tools;35.0.0"
       - name: Test, lint and build
-        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: |
+          set -o pipefail
+          if gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+            exit 0
+          fi
+          if grep -Eq 'Received status code 429|Too Many Requests' "$RUNNER_TEMP/gradle.log"; then
+            echo 'Dependency server rate limited downloads; retrying once in 45 seconds.'
+            sleep 45
+            gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          else
+            exit 1
+          fi
       - name: Upload development APK
         uses: actions/upload-artifact@v4
         with:
