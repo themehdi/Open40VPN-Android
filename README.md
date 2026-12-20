@@ -6,6 +6,10 @@ Open40VPN is an independent, open-source VPN client for FortiGate IKEv2/IPsec. S
 
 Requires Android 9 or later on ARM64 or x86_64. This release supports IKEv2/IPsec with SAML and a pre-shared key (PSK). SSL VPN is not supported.
 
+## App preview
+
+![Open40VPN for Android showing Configure VPN and About side by side](docs/screenshots/android-preview.png)
+
 ## Connect for the first time
 
 1. Download and open the APK. Android may ask for permission to install from your browser or offer a Play Protect scan.
