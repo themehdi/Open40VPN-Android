@@ -63,6 +63,7 @@ class SamlBootstrapTransportTest {
     @Test fun sendsExactHttp11RequestOverVerifiedTls() = withServer { server, transport ->
         server.enqueue(MockResponse().setBody(html))
         assertEquals(html, transport.fetch(request(server)) { false })
+        assertEquals("127.0.0.1", transport.directIpv4())
         val recorded = checkNotNull(server.takeRequest(2, TimeUnit.SECONDS))
         assertEquals("POST /saml_login? HTTP/1.1", recorded.requestLine)
         assertEquals("127.0.0.1:${server.port}", recorded.getHeader("Host"))
@@ -131,6 +132,7 @@ class SamlBootstrapTransportTest {
         val error = assertThrows(SamlFailure::class.java) {
             transport.fetch(request(server)) { false }
         }
+        assertEquals(null, transport.directIpv4())
         assertTrue(error.message.orEmpty().startsWith("TLS_CERT:"))
         assertEquals(0, server.requestCount)
     }

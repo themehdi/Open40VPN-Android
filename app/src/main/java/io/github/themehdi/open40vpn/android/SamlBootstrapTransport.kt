@@ -34,6 +34,7 @@ import okio.BufferedSink
 internal class SamlFailure(message: String) : IOException(message)
 
 internal fun interface SamlBootstrapTransport {
+    fun directIpv4(): String? = null
     fun fetch(request: BootstrapRequest, cancelled: () -> Boolean): String
 }
 
@@ -46,7 +47,12 @@ internal fun interface SamlBootstrapTransport {
 internal class Http11SamlBootstrapTransport(
     private val baseClient: OkHttpClient = OkHttpClient()
 ) : SamlBootstrapTransport {
+    private var verifiedAddress: String? = null
+    override fun directIpv4() = verifiedAddress
+
     override fun fetch(request: BootstrapRequest, cancelled: () -> Boolean): String {
+        verifiedAddress = null
+        var endpoint: String? = null
         ensureActive(cancelled)
         val url = request.url.toASCIIString().toHttpUrlOrNull()
         if (url == null || !url.isHttps || url.encodedPath != "/saml_login" ||
@@ -67,6 +73,12 @@ internal class Http11SamlBootstrapTransport(
             .writeTimeout(10, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)
             .eventListener(object : EventListener() {
+                override fun connectionAcquired(call: Call, connection: okhttp3.Connection) {
+                    val address = connection.socket().inetAddress
+                    endpoint = if (connection.route().proxy.type() == java.net.Proxy.Type.DIRECT &&
+                        connection.handshake() != null && address is java.net.Inet4Address
+                    ) address.hostAddress else null
+                }
                 override fun requestHeadersStart(call: Call) { phase = Phase.SEND }
                 override fun requestBodyEnd(call: Call, byteCount: Long) { phase = Phase.RESPONSE }
                 override fun responseHeadersStart(call: Call) { phase = Phase.RESPONSE }
@@ -106,7 +118,7 @@ internal class Http11SamlBootstrapTransport(
                     return Charsets.UTF_8.newDecoder()
                         .onMalformedInput(CodingErrorAction.REPORT)
                         .onUnmappableCharacter(CodingErrorAction.REPORT)
-                        .decode(ByteBuffer.wrap(bytes)).toString()
+                        .decode(ByteBuffer.wrap(bytes)).toString().also { verifiedAddress = endpoint }
                 } catch (_: java.nio.charset.CharacterCodingException) {
                     throw SamlFailure("The SAML service response was not valid UTF-8.")
                 } finally {
@@ -188,7 +200,7 @@ internal class Http11SamlBootstrapTransport(
     }
 
     companion object {
-        internal const val USER_AGENT = "open40vpn/0.1.0-alpha04"
+        internal val USER_AGENT = "open40vpn/${BuildConfig.VERSION_NAME}"
         internal const val MAX_RESPONSE_BYTES = 256 * 1024
         private fun ensureActive(cancelled: () -> Boolean) {
             if (cancelled()) throw SamlFailure("SAML sign-in was cancelled.")

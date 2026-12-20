@@ -1,9 +1,18 @@
 # Open40VPN for Android
 
-An independent, native Android client for FortiGate-compatible VPNs. The first milestone is IKEv2/IPsec with external-browser SAML/SSO, followed by FortiGate SSL VPN with SAML and standard IKEv2.
+Open40VPN is an independent Android client for FortiGate IKEv2/IPsec using external-browser SAML, EAP-MSCHAPv2 and gateway PSK authentication. It supports Android 9 and newer on ARM64 and x86_64.
 
-**Development preview (0.1.0-alpha04).** The app can test the FortiGate IPsec SAML pre-authentication flow: HTTPS bootstrap, external browser and one-time loopback callback. It discards the returned credentials and cannot establish a VPN tunnel. Alpha04 uses explicit HTTP/1.1 for the bootstrap and tests the actual HTTPS request on a local server. Network errors remain redacted. Real FortiGate/Entra ID device validation is pending. Do not use this preview to protect network traffic.
+## Getting started
 
+1. Obtain the signed APK from the project's GitHub Releases when available. Check the certificate and SHA-256 fingerprint. Android may request installation permission and Google Play Protect scanning.
+2. Tap **Configure VPN** and choose FortiGate IKEv2. Import a trusted XML file or add a manual profile. The distribution package is separate from the test builds and requires a one-time setup.
+3. Check the gateway, tap **Connect**, approve Android VPN consent and complete SAML in your browser. Use **Return to Open40VPN** if your browser does not return automatically.
+4. Verify the intended routes and DNS in **More Details**. A full profile may carry all internet traffic. Use **Disconnect** when finished.
+
+Only use trusted profiles. This is an early release candidate. Device tests on the development builds do not establish production security. There is no kill switch or automatic reconnection.
+
+- [Privacy](docs/privacy.md)
+- [Release and signing](docs/release.md)
 - [Architecture and roadmap](docs/architecture.md)
 - [Build and test](docs/build.md)
 - [Security](SECURITY.md)

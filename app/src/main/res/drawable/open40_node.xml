@@ -1,0 +1,9 @@
+<!-- Open40VPN Linux open40vpn.svg, adapted to the Android adaptive icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="96" android:viewportHeight="96">
+    <group android:translateX="16" android:translateY="16">
+        <path android:pathData="M22,32a10,10 0,1 0,20 0a10,10 0,1 0,-20 0M32,14v8M32,42v8M14,32h8M42,32h8"
+            android:strokeColor="#EFF6FF" android:strokeWidth="3" android:strokeLineCap="round" />
+        <path android:pathData="M28.5,32a3.5,3.5 0,1 0,7 0a3.5,3.5 0,1 0,-7 0" android:fillColor="#93C5FD" />
+    </group>
+</vector>

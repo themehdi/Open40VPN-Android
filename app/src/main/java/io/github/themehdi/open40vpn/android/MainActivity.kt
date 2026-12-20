@@ -2,154 +2,108 @@
 // Copyright (C) 2026 Mehdi and Open40VPN contributors
 package io.github.themehdi.open40vpn.android
 
+import androidx.lifecycle.repeatOnLifecycle
 import android.os.Bundle
+import android.net.VpnService
+import android.widget.EditText
+import android.text.InputType
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
-import java.net.URI
 
 class MainActivity : ComponentActivity() {
+    private var keyDialog: android.app.AlertDialog? = null
+
+    override fun onResume() {
+        super.onResume()
+        val model = ViewModelProvider(this)[SamlDiagnosticViewModel::class.java]
+        if (model.needsPassword && keyDialog == null) promptKey(model, true)
+    }
+
+    override fun onStop() {
+        keyDialog?.dismiss()
+        super.onStop()
+    }
+
+    private fun promptKey(model: SamlDiagnosticViewModel, importing: Boolean = false) {
+        fun cancelPrompt() = if (importing) model.cancelImport() else model.cancel()
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            filters = arrayOf(android.text.InputFilter.LengthFilter(if (importing) 1024 else 256))
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(if (importing) "XML import password" else "IPsec profile • Pre-shared key")
+            .setMessage(if (importing) model.message ?: "Unlock once to save the profiles securely on this device." else "This key will be encrypted on this device for future connections.")
+            .setView(input)
+            .setPositiveButton(if (importing) "Import" else "Continue") { _, _ ->
+                val key = CharArray(input.length())
+                input.text.getChars(0, key.size, key, 0)
+                try { if (importing) model.unlockImport(key) else model.start(key) } finally { key.fill('\u0000') }
+            }
+            .setNegativeButton("Cancel") { _, _ -> cancelPrompt() }
+            .setOnCancelListener { cancelPrompt() }
+            .setOnDismissListener { input.text.clear(); keyDialog = null }.create()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        keyDialog = dialog
+        dialog.show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val model = ViewModelProvider(this)[SamlDiagnosticViewModel::class.java]
+        fun startProfile() {
+            if (model.protectedKey) model.start()
+            else if (keyDialog == null) promptKey(model)
+        }
+        val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (it.resultCode == RESULT_OK && VpnService.prepare(this) == null) startProfile()
+        }
+        val xml = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) model.readXml(uri)
+        }
         setContent {
-            val colors = if (isSystemInDarkTheme()) {
-                darkColorScheme(primary = Color(0xFF84D5C7), surface = Color(0xFF111B23))
-            } else {
-                lightColorScheme(primary = Color(0xFF006B60), surface = Color(0xFFF7FAFA))
-            }
-            MaterialTheme(colorScheme = colors) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    ProfileScreen(model) { url ->
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toASCIIString()))
-                            .addCategory(Intent.CATEGORY_BROWSABLE))
+            androidx.compose.runtime.LaunchedEffect(model.phase) {
+                lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    when (model.phase) {
+                        SamlPhase.READY -> model.openBrowser { url ->
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toASCIIString()))
+                                .addCategory(Intent.CATEGORY_BROWSABLE))
+                        }
+                        SamlPhase.CONFIRM -> model.connect()
+                        else -> Unit
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ProfileScreen(model: SamlDiagnosticViewModel, launchBrowser: (URI) -> Unit) {
-    val phase = model.phase
-    Column(
-        modifier = Modifier.fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Column(
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Open40VPN", style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.SemiBold)
-                Text("Android 0.1.0-alpha04", style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            androidx.compose.runtime.LaunchedEffect(model.phase, model.needsPassword) {
+                if (model.needsPassword) {
+                    if (keyDialog == null) promptKey(model, true)
+                } else if (model.phase != SamlPhase.CONFIRM) keyDialog?.dismiss()
             }
-            Card(colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
-            )) {
-                Column(Modifier.fillMaxWidth().padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Not connected", style = MaterialTheme.typography.titleLarge)
-                    Text("Development preview. SAML sign-in test only; no traffic is protected.",
-                        style = MaterialTheme.typography.bodyMedium)
+            val colors = darkColorScheme(primary = Color(0xFF70E6C0), onPrimary = Color(0xFF06251F),
+                surface = Color(0xFF0B1522), surfaceVariant = Color(0xFF192A3E),
+                onSurface = Color(0xFFF4F8FF), onSurfaceVariant = Color(0xFFB2C5DA))
+            MaterialTheme(colorScheme = colors) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    ProfileScreen(model, { xml.launch(arrayOf("*/*")) }, {
+                        val intent = VpnService.prepare(this)
+                        if (intent == null) startProfile() else consent.launch(intent)
+                    }, exit = { finishAndRemoveTask() })
                 }
             }
-            Text("IPsec profile", style = MaterialTheme.typography.titleLarge)
-            Text("IKEv2 / SAML (SSO)", style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(
-                value = model.gateway,
-                onValueChange = model::updateGateway,
-                enabled = !model.busy,
-                label = { Text("Gateway") },
-                placeholder = { Text("vpn.example.com") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = model.port,
-                onValueChange = model::updatePort,
-                enabled = !model.busy,
-                label = { Text("SAML port") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth()
-            )
-            when (phase) {
-                SamlPhase.BOOTSTRAPPING, SamlPhase.WAITING -> Unit
-                SamlPhase.READY -> {
-                    Button(
-                        onClick = { model.openBrowser(launchBrowser) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Open sign-in browser") }
-                }
-                else -> {
-                    Button(
-                        onClick = model::start,
-                        enabled = model.gateway.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Test SAML sign-in") }
-                }
-            }
-            if (model.busy) {
-                OutlinedButton(
-                    onClick = model::cancel,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Cancel") }
-            }
-            model.message?.let {
-                Text(it,
-                    color = if (phase == SamlPhase.FAILED) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium)
-            }
-            Spacer(Modifier.height(4.dp))
-            Text("FortiGate SSL VPN with SAML and standard IKEv2 are planned.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

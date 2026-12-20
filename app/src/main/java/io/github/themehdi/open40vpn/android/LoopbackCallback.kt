@@ -148,14 +148,19 @@ internal class LoopbackCallback(
     private fun respond(socket: Socket, accepted: Boolean) {
         val status = if (accepted) "200 OK" else "400 Bad Request"
         val body = if (accepted) {
-            "Callback received. Return to Open40VPN. No VPN is connected."
+            // Navigation only. The intent carries no credentials and cannot complete SAML.
+            val link = "intent://return#Intent;scheme=open40vpn;package=${BuildConfig.APPLICATION_ID};end"
+            """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+                <meta http-equiv="refresh" content="0;url=$link"><title>Open40VPN</title></head>
+                <body><h2>Callback received</h2><p>Continue in the app to check VPN status.</p>
+                <h2><a href="$link">Return to Open40VPN</a></h2></body></html>"""
         } else {
             "Invalid callback. Return to Open40VPN."
         }
-        val response = "HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+        val response = "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
             "Content-Length: ${body.toByteArray(Charsets.UTF_8).size}\r\n" +
             "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n" +
-            "Content-Security-Policy: default-src 'none'\r\n" +
+            "Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'\r\n" +
             "X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n$body"
         runCatching {
             socket.getOutputStream().apply {

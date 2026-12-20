@@ -8,3 +8,13 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+.kotlin/
+.native-deps/
+
+# Private distribution credentials
+*.p12
+*.pfx
+*.key
+keystore.properties
+release-signing.properties
+*.pem

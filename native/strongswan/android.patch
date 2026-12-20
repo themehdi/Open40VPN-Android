@@ -1,0 +1,793 @@
+diff --git a/src/frontends/android/app/src/main/jni/Android.mk b/src/frontends/android/app/src/main/jni/Android.mk
+index bfbbdf0..3d32b45 100644
+--- a/src/frontends/android/app/src/main/jni/Android.mk
++++ b/src/frontends/android/app/src/main/jni/Android.mk
+@@ -7,7 +7,7 @@ strongswan_USE_BYOD := true
+ 
+ strongswan_CHARON_PLUGINS := android-log socket-default openssl nonce \
+ 	pkcs1 pem x509 xcbc kdf revocation compsigs \
+-	eap-identity eap-mschapv2 eap-md5 eap-gtc eap-tls
++	eap-identity eap-mschapv2
+ 
+ ifneq ($(strongswan_USE_BYOD),)
+ strongswan_BYOD_PLUGINS := eap-ttls eap-tnc tnc-imc tnc-tnccs tnccs-20
+diff --git a/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_attr.c b/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_attr.c
+index 2a8c721..c4f34a2 100644
+--- a/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_attr.c
++++ b/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_attr.c
+@@ -70,6 +70,19 @@ METHOD(attribute_handler_t, release, void,
+ 	/* DNS servers cannot be removed from an existing TUN device */
+ }
+ 
++METHOD(enumerator_t, enumerate_subnet, bool,
++	enumerator_t *this, va_list args)
++{
++	configuration_attribute_type_t *type;
++	chunk_t *data;
++
++	VA_ARGS_VGET(args, type, data);
++	*type = INTERNAL_IP4_SUBNET;
++	*data = chunk_empty;
++	this->venumerate = (void*)return_false;
++	return TRUE;
++}
++
+ METHOD(enumerator_t, enumerate_dns6, bool,
+ 	enumerator_t *this, va_list args)
+ {
+@@ -79,7 +92,7 @@ METHOD(enumerator_t, enumerate_dns6, bool,
+ 	VA_ARGS_VGET(args, type, data);
+ 	*type = INTERNAL_IP6_DNS;
+ 	*data = chunk_empty;
+-	this->venumerate = (void*)return_false;
++	this->venumerate = _enumerate_subnet;
+ 	return TRUE;
+ }
+ 
+diff --git a/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_creds.c b/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_creds.c
+index 24b6127..60f4bed 100644
+--- a/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_creds.c
++++ b/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_creds.c
+@@ -235,14 +235,15 @@ METHOD(credential_set_t, cache_cert, void,
+ }
+ 
+ METHOD(android_creds_t, add_username_password, void,
+-	private_android_creds_t *this, char *username, char *password)
++	private_android_creds_t *this, char *username, chunk_t password, char *peer, chunk_t psk)
+ {
+ 	shared_key_t *shared_key;
+ 	identification_t *id;
+-	chunk_t secret;
++	shared_key = shared_key_create(SHARED_IKE, chunk_clone(psk));
++	this->creds->add_shared(this->creds, shared_key,
++							identification_create_from_string(peer), NULL);
+ 
+-	secret = chunk_create(password, strlen(password));
+-	shared_key = shared_key_create(SHARED_EAP, chunk_clone(secret));
++	shared_key = shared_key_create(SHARED_EAP, chunk_clone(password));
+ 	id = identification_create_from_string(username);
+ 
+ 	this->creds->add_shared(this->creds, shared_key, id, NULL);
+diff --git a/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_creds.h b/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_creds.h
+index 0279f35..02e9c39 100644
+--- a/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_creds.h
++++ b/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_creds.h
+@@ -45,7 +45,7 @@ struct android_creds_t {
+ 	 * @param password			password
+ 	 */
+ 	void (*add_username_password)(android_creds_t *this, char *username,
+-								  char *password);
++								  chunk_t password, char *peer, chunk_t psk);
+ 
+ 	/**
+ 	 * Load the user certificate and private key
+diff --git a/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_service.c b/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_service.c
+index 67ffa16..c444692 100644
+--- a/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_service.c
++++ b/src/frontends/android/app/src/main/jni/libandroidbridge/backend/android_service.c
+@@ -26,12 +26,21 @@
+ #include "../vpnservice_builder.h"
+ 
+ #include <daemon.h>
++#include <encoding/payloads/eap_payload.h>
+ #include <library.h>
+ #include <ipsec.h>
+ #include <processing/jobs/callback_job.h>
+ #include <threading/rwlock.h>
+ #include <threading/thread.h>
+ 
++/* One process-wide charon instance. Count successful TUN I/O only. */
++static uint64_t tun_rx, tun_tx;
++
++JNI_METHOD(CharonVpnService, tunnelBytes, jlong, jboolean receive)
++{
++	return __atomic_load_n(receive ? &tun_rx : &tun_tx, __ATOMIC_RELAXED);
++}
++
+ typedef struct private_android_service_t private_android_service_t;
+ 
+ /**
+@@ -44,6 +53,8 @@ struct private_android_service_t {
+ 	 */
+ 	android_service_t public;
+ 
++	android_vpn_state_t auth_stage;
++
+ 	/**
+ 	 * credential set
+ 	 */
+@@ -107,6 +118,10 @@ CALLBACK(deliver_plain, void,
+ 		return;
+ 	}
+ 	len = write(this->tunfd, encoding.ptr, encoding.len);
++	if (len > 0 && len == encoding.len)
++	{
++		__atomic_fetch_add(&tun_rx, len, __ATOMIC_RELAXED);
++	}
+ 	this->lock->unlock(this->lock);
+ 
+ 	if (len < 0 || len != encoding.len)
+@@ -182,6 +197,7 @@ static job_requeue_t handle_plain(private_android_service_t *this)
+ 		chunk_free(&raw);
+ 		return JOB_REQUEUE_FAIR;
+ 	}
++	__atomic_fetch_add(&tun_tx, len, __ATOMIC_RELAXED);
+ 	raw.len = len;
+ 
+ 	packet = ip_packet_create(raw);
+@@ -228,10 +244,91 @@ static bool add_route(vpnservice_builder_t *builder, host_t *net,
+ 	return builder->add_route(builder, net, prefix);
+ }
+ 
++/* Only narrow an unrestricted IPv4 selector. Never expand a narrow SA. */
++static bool split_prefix(const uint8_t *entry, size_t stride, int *prefix)
++{
++	uint32_t address = untoh32(entry), mask = untoh32(entry + 4);
++	uint32_t inverse = ~mask;
++
++	if ((inverse & (inverse + 1)) || (address & inverse))
++	{
++		return FALSE;
++	}
++	/* Android routes cannot express Unity protocol or port constraints. */
++	if (stride == 14 && !memeq(entry + 8, "\0\0\0\0\0\0", 6))
++	{
++		return FALSE;
++	}
++	*prefix = __builtin_popcount(mask);
++	return TRUE;
++}
++
++static bool add_ipv4_policy(vpnservice_builder_t *builder, ike_sa_t *sa,
++							host_t *net, uint8_t prefix)
++{
++	configuration_attribute_type_t type;
++	enumerator_t *attrs;
++	chunk_t data;
++	bool handled, ok = TRUE, found = FALSE;
++	size_t count = 0;
++
++	if (prefix || net->get_family(net) != AF_INET)
++	{
++		return add_route(builder, net, prefix);
++	}
++	attrs = sa->create_attribute_enumerator(sa);
++	while (ok && attrs->enumerate(attrs, &type, &data, &handled))
++	{
++		size_t stride = type == INTERNAL_IP4_SUBNET ? 8 :
++						type == UNITY_SPLIT_INCLUDE ? 14 : 0;
++		if (!stride || !data.len)
++		{
++			continue;
++		}
++		if (data.len % stride)
++		{
++			ok = FALSE;
++			break;
++		}
++		for (size_t i = 0; ok && i < data.len; i += stride)
++		{
++			host_t *subnet;
++			int bits;
++			if (++count > 512 || !split_prefix(data.ptr + i, stride, &bits))
++			{
++				ok = FALSE;
++				break;
++			}
++			subnet = host_create_from_chunk(AF_INET, chunk_create(data.ptr + i, 4), 0);
++			ok = subnet && add_route(builder, subnet, bits);
++			DESTROY_IF(subnet);
++			found = TRUE;
++		}
++	}
++	attrs->destroy(attrs);
++	if (!ok || !found)
++	{
++		return ok && add_route(builder, net, prefix);
++	}
++	/* The original /0 policy covers these exact DNS host routes. */
++	attrs = sa->create_attribute_enumerator(sa);
++	while (ok && attrs->enumerate(attrs, &type, &data, &handled))
++	{
++		if (type == INTERNAL_IP4_DNS && data.len == 4)
++		{
++			host_t *dns = host_create_from_chunk(AF_INET, data, 0);
++			ok = dns && (dns->is_anyaddr(dns) || add_route(builder, dns, 32));
++			DESTROY_IF(dns);
++		}
++	}
++	attrs->destroy(attrs);
++	return ok;
++}
++
+ /**
+  * Generate and set routes from installed IPsec policies
+  */
+-static bool add_routes(vpnservice_builder_t *builder, child_sa_t *child_sa)
++static bool add_routes(vpnservice_builder_t *builder, child_sa_t *child_sa, ike_sa_t *sa)
+ {
+ 	traffic_selector_t *src_ts, *dst_ts;
+ 	enumerator_t *enumerator;
+@@ -240,12 +337,16 @@ static bool add_routes(vpnservice_builder_t *builder, child_sa_t *child_sa)
+ 	enumerator = child_sa->create_policy_enumerator(child_sa);
+ 	while (success && enumerator->enumerate(enumerator, &src_ts, &dst_ts))
+ 	{
+-		host_t *net;
++		host_t *net = NULL;
+ 		uint8_t prefix;
+ 
+-		dst_ts->to_subnet(dst_ts, &net, &prefix);
+-		success = add_route(builder, net, prefix);
+-		net->destroy(net);
++		/* Android routes cannot express a non-CIDR or port-limited policy. */
++		success = dst_ts->to_subnet(dst_ts, &net, &prefix) &&
++				  !dst_ts->get_protocol(dst_ts) &&
++				  !dst_ts->get_from_port(dst_ts) &&
++				  dst_ts->get_to_port(dst_ts) == 65535 &&
++				  add_ipv4_policy(builder, sa, net, prefix);
++		DESTROY_IF(net);
+ 	}
+ 	enumerator->destroy(enumerator);
+ 	return success;
+@@ -327,7 +428,7 @@ static bool setup_tun_device(private_android_service_t *this,
+ 		return FALSE;
+ 	}
+ 	if (!add_dns_servers(builder, ike_sa) ||
+-		!add_routes(builder, child_sa) ||
++		!add_routes(builder, child_sa, ike_sa) ||
+ 		!builder->set_mtu(builder, this->mtu))
+ 	{
+ 		return FALSE;
+@@ -453,6 +554,64 @@ CALLBACK(reestablish, job_requeue_t,
+ 	return JOB_REQUEUE_NONE;
+ }
+ 
++/* Track only protocol categories on the initiating SA. No payload copies. */
++METHOD(listener_t, observe_auth, bool,
++	private_android_service_t *this, ike_sa_t *ike_sa, message_t *msg,
++	bool incoming, bool plain)
++{
++	eap_payload_t *eap;
++	pen_t vendor;
++	eap_type_t type;
++
++	if (!plain || !ike_sa || this->ike_sa != ike_sa ||
++		msg->get_exchange_type(msg) != IKE_AUTH)
++	{
++		return TRUE;
++	}
++	if (incoming && msg->get_notify(msg, AUTHENTICATION_FAILED))
++	{
++		this->auth_stage = this->auth_stage == CHARONSERVICE_AUTH_ERROR ?
++			CHARONSERVICE_PRE_EAP_REJECT : CHARONSERVICE_POST_EAP_REJECT;
++		return TRUE;
++	}
++	eap = (eap_payload_t*)msg->get_payload(msg, PLV2_EAP);
++	if (!eap)
++	{
++		return TRUE;
++	}
++	if (incoming && eap->get_code(eap) == EAP_FAILURE)
++	{
++		this->auth_stage = CHARONSERVICE_EAP_FAILURE;
++	}
++	else if (incoming && eap->get_code(eap) == EAP_SUCCESS)
++	{
++		this->auth_stage = CHARONSERVICE_EAP_SUCCESS;
++	}
++	else if (eap->get_code(eap) == (incoming ? EAP_REQUEST : EAP_RESPONSE))
++	{
++		type = eap->get_type(eap, &vendor);
++		if (!vendor && type == EAP_IDENTITY)
++		{
++			this->auth_stage = incoming ? CHARONSERVICE_IDENTITY_REQUEST :
++										 CHARONSERVICE_IDENTITY_RESPONSE;
++		}
++		else if (!vendor && type == EAP_MSCHAPV2)
++		{
++			this->auth_stage = incoming ? CHARONSERVICE_METHOD_REQUEST :
++										 CHARONSERVICE_METHOD_RESPONSE;
++		}
++		else if (!incoming && !vendor && type == EAP_NAK)
++		{
++			this->auth_stage = CHARONSERVICE_METHOD_NAK;
++		}
++		else if (incoming)
++		{
++			this->auth_stage = CHARONSERVICE_OTHER_REQUEST;
++		}
++	}
++	return TRUE;
++}
++
+ METHOD(listener_t, ike_updown, bool,
+ 	private_android_service_t *this, ike_sa_t *ike_sa, bool up)
+ {
+@@ -461,8 +620,7 @@ METHOD(listener_t, ike_updown, bool,
+ 	 * errors are caught in the alert() handler */
+ 	if (this->ike_sa == ike_sa && !up)
+ 	{
+-		charonservice->update_status(charonservice,
+-									 CHARONSERVICE_AUTH_ERROR);
++		charonservice->update_status(charonservice, this->auth_stage);
+ 		return FALSE;
+ 	}
+ 	return TRUE;
+@@ -549,7 +707,9 @@ METHOD(listener_t, child_updown, bool,
+ 			this->lock->write_lock(this->lock);
+ 			this->use_dns_proxy = FALSE;
+ 			this->lock->unlock(this->lock);
+-			if (!setup_tun_device(this, ike_sa, child_sa))
++			this->creds->clear(this->creds);
++			if (!ike_sa->has_condition(ike_sa, COND_AUTHENTICATED) ||
++				!setup_tun_device(this, ike_sa, child_sa))
+ 			{
+ 				DBG1(DBG_DMN, "failed to setup TUN device");
+ 				charonservice->update_status(charonservice,
+@@ -584,11 +744,29 @@ METHOD(listener_t, alert, bool,
+ 											 CHARONSERVICE_LOOKUP_ERROR);
+ 				return FALSE;
+ 
+-			case ALERT_PEER_AUTH_FAILED:
++			case ALERT_PROPOSAL_MISMATCH_IKE:
++			case ALERT_PROPOSAL_MISMATCH_CHILD:
+ 				charonservice->update_status(charonservice,
+-											 CHARONSERVICE_PEER_AUTH_ERROR);
++					alert == ALERT_PROPOSAL_MISMATCH_IKE ?
++					CHARONSERVICE_IKE_MISMATCH : CHARONSERVICE_ESP_MISMATCH);
+ 				return FALSE;
+ 
++			case ALERT_PEER_AUTH_FAILED:
++			{
++				/* Only distinguish a mismatch. Never display or trust a claimed ID. */
++				identification_t *actual = ike_sa->get_other_id(ike_sa);
++				identification_t *expected = identification_create_from_string(
++					this->settings->get_str(this->settings, "connection.remote_id", NULL));
++				bool mismatch = actual && expected && actual->get_type(actual) != ID_ANY &&
++								!actual->equals(actual, expected);
++				DESTROY_IF(expected);
++				charonservice->update_status(charonservice, mismatch ?
++					(actual->get_type(actual) == ID_IPV4_ADDR ? CHARONSERVICE_IPV4_MISMATCH :
++					actual->get_type(actual) == ID_FQDN ? CHARONSERVICE_FQDN_MISMATCH :
++					CHARONSERVICE_PEER_ID_MISMATCH) : CHARONSERVICE_PEER_AUTH_ERROR);
++				return FALSE;
++			}
++
+ 			case ALERT_KEEP_ON_CHILD_SA_FAILURE:
+ 			{
+ 				uint32_t *id = malloc_thing(uint32_t);
+@@ -612,6 +790,8 @@ METHOD(listener_t, alert, bool,
+ 					/* always fail if we are not able to initiate the IKE_SA
+ 					 * initially */
+ 					charonservice->update_status(charonservice,
++											ike_sa->get_message_id(ike_sa, TRUE) ?
++											CHARONSERVICE_NEGOTIATION_TIMEOUT :
+ 											CHARONSERVICE_UNREACHABLE_ERROR);
+ 					/* terminate the IKE_SA so no further keying tries are
+ 					 * attempted */
+@@ -636,6 +816,8 @@ METHOD(listener_t, alert, bool,
+ 					if (tries != 0 && try == tries-1)
+ 					{
+ 						charonservice->update_status(charonservice,
++											ike_sa->get_message_id(ike_sa, TRUE) ?
++											CHARONSERVICE_NEGOTIATION_TIMEOUT :
+ 											CHARONSERVICE_UNREACHABLE_ERROR);
+ 						stay_registered = FALSE;
+ 					}
+@@ -654,7 +836,7 @@ static void add_auth_cfg_pw(private_android_service_t *this,
+ {
+ 	identification_t *user, *id = NULL;
+ 	auth_cfg_t *auth;
+-	char *username, *password, *local_id;
++	char *username, *local_id;
+ 
+ 	auth = auth_cfg_create();
+ 	auth->add(auth, AUTH_RULE_AUTH_CLASS, AUTH_CLASS_EAP);
+@@ -668,8 +850,6 @@ static void add_auth_cfg_pw(private_android_service_t *this,
+ 
+ 	username = this->settings->get_str(this->settings, "connection.username",
+ 									   NULL);
+-	password = this->settings->get_str(this->settings, "connection.password",
+-									   NULL);
+ 	local_id = this->settings->get_str(this->settings, "connection.local_id",
+ 									   NULL);
+ 	user = identification_create_from_string(username);
+@@ -684,7 +864,7 @@ static void add_auth_cfg_pw(private_android_service_t *this,
+ 	}
+ 	auth->add(auth, AUTH_RULE_IDENTITY, id);
+ 
+-	this->creds->add_username_password(this->creds, username, password);
++	auth->add(auth, AUTH_RULE_EAP_TYPE, EAP_MSCHAPV2);
+ 	peer_cfg->add_auth_cfg(peer_cfg, auth, TRUE);
+ }
+ 
+@@ -733,25 +913,32 @@ static bool add_auth_cfg_cert(private_android_service_t *this,
+ 	return TRUE;
+ }
+ 
+-static proposal_t *parse_proposal(private_android_service_t *this,
+-								  protocol_id_t proto, char *opt)
++/* Keep each encryption/integrity pair separate and in XML order. */
++static bool add_proposals(char *list, ike_cfg_t *ike, child_cfg_t *child)
+ {
+-	proposal_t *proposal = NULL;
+-	char *prop;
+-
+-	prop = this->settings->get_str(this->settings, opt, NULL);
+-	if (!prop || !strlen(prop))
+-	{
+-		return NULL;
+-	}
++	char *copy = strdup(list), *rest = copy, *item;
++	bool valid = TRUE;
+ 
+-	proposal = proposal_create_from_string(proto, prop);
+-	if (!proposal)
++	while ((item = strsep(&rest, ",")))
+ 	{
+-		DBG1(DBG_CFG, "invalid %N proposal '%s', falling back to defaults",
+-			 protocol_id_names, proto, prop);
++		proposal_t *proposal = proposal_create_from_string(
++								ike ? PROTO_IKE : PROTO_ESP, item);
++		if (!proposal)
++		{
++			valid = FALSE;
++			break;
++		}
++		if (ike)
++		{
++			ike->add_proposal(ike, proposal);
++		}
++		else
++		{
++			child->add_proposal(child, proposal);
++		}
+ 	}
+-	return proposal;
++	free(copy);
++	return valid;
+ }
+ 
+ static job_requeue_t initiate(private_android_service_t *this)
+@@ -761,7 +948,7 @@ static job_requeue_t initiate(private_android_service_t *this)
+ 	peer_cfg_t *peer_cfg;
+ 	child_cfg_t *child_cfg;
+ 	traffic_selector_t *ts;
+-	proposal_t *proposal;
++	char *proposals;
+ 	ike_sa_t *ike_sa;
+ 	auth_cfg_t *auth;
+ 	ike_cfg_create_t ike = {
+@@ -787,14 +974,27 @@ static job_requeue_t initiate(private_android_service_t *this)
+ 			},
+ 		},
+ 		.mode = MODE_TUNNEL,
+-		.dpd_action = ACTION_START,
+-		.close_action = ACTION_START,
++		.dpd_action = ACTION_NONE,
++		.close_action = ACTION_NONE,
+ 	};
+ 	char *type, *remote_id;
+ 
+ 	/* only try once and notify the GUI since Android 5+ where we have a
+ 	 * blocking TUN device */
+ 	peer.keyingtries = 1;
++	peer.options |= OPT_NO_MOBIKE;
++	peer.dpd = this->settings->get_int(this->settings, "connection.dpd", 30);
++	ike.fragmentation = this->settings->get_bool(this->settings, "connection.fragment", TRUE)
++							? FRAGMENTATION_YES : FRAGMENTATION_NO;
++	/* Preserve original rekey windows for existing profiles. */
++	int life = this->settings->get_int(this->settings, "connection.ike_life", 37800);
++	peer.over_time = min(1800, life / 10);
++	peer.rekey_time = life - peer.over_time;
++	peer.jitter_time = min(600, life / 20);
++	life = this->settings->get_int(this->settings, "connection.esp_life", 9000);
++	child.lifetime.time.life = life;
++	child.lifetime.time.rekey = life - min(1800, life / 5);
++	child.lifetime.time.jitter = min(300, life / 20);
+ 
+ 	ike.remote = this->settings->get_str(this->settings, "connection.server",
+ 										 NULL);
+@@ -803,10 +1003,15 @@ static job_requeue_t initiate(private_android_service_t *this)
+ 	ike.no_certreq = !this->settings->get_bool(this->settings,
+ 											   "connection.certreq", TRUE);
+ 	ike_cfg = ike_cfg_create(&ike);
+-	proposal = parse_proposal(this, PROTO_IKE, "connection.ike_proposal");
+-	if (proposal)
++	proposals = this->settings->get_str(this->settings, "connection.ike_proposal", NULL);
++	if (proposals)
+ 	{
+-		ike_cfg->add_proposal(ike_cfg, proposal);
++		if (!add_proposals(proposals, ike_cfg, NULL))
++		{
++			ike_cfg->destroy(ike_cfg);
++			charonservice->update_status(charonservice, CHARONSERVICE_IKE_MISMATCH);
++			return JOB_REQUEUE_NONE;
++		}
+ 	}
+ 	else
+ 	{
+@@ -847,15 +1052,17 @@ static job_requeue_t initiate(private_android_service_t *this)
+ 	{
+ 		gateway = identification_create_from_string(remote_id);
+ 	}
+-	if (!gateway || gateway->get_type(gateway) == ID_ANY)
++	if (!gateway || gateway->get_type(gateway) == ID_ANY ||
++		gateway->contains_wildcards(gateway))
+ 	{
+ 		DESTROY_IF(gateway);
+-		gateway = identification_create_from_string(ike.remote);
+-		/* only use this if remote ID was not configured explicitly */
+-		auth->add(auth, AUTH_RULE_IDENTITY_LOOSE, TRUE);
++		auth->destroy(auth);
++		peer_cfg->destroy(peer_cfg);
++		charonservice->update_status(charonservice, CHARONSERVICE_PEER_AUTH_ERROR);
++		return JOB_REQUEUE_NONE;
+ 	}
+ 	auth->add(auth, AUTH_RULE_IDENTITY, gateway);
+-	auth->add(auth, AUTH_RULE_AUTH_CLASS, AUTH_CLASS_PUBKEY);
++	auth->add(auth, AUTH_RULE_AUTH_CLASS, AUTH_CLASS_PSK);
+ 	if (this->settings->get_bool(this->settings, "connection.strict_revocation", FALSE))
+ 	{
+ 		auth->add(auth, AUTH_RULE_CRL_VALIDATION, VALIDATION_GOOD);
+@@ -863,10 +1070,16 @@ static job_requeue_t initiate(private_android_service_t *this)
+ 	peer_cfg->add_auth_cfg(peer_cfg, auth, FALSE);
+ 
+ 	child_cfg = child_cfg_create("android", &child);
+-	proposal = parse_proposal(this, PROTO_ESP, "connection.esp_proposal");
+-	if (proposal)
++	proposals = this->settings->get_str(this->settings, "connection.esp_proposal", NULL);
++	if (proposals)
+ 	{
+-		child_cfg->add_proposal(child_cfg, proposal);
++		if (!add_proposals(proposals, NULL, child_cfg))
++		{
++			child_cfg->destroy(child_cfg);
++			peer_cfg->destroy(peer_cfg);
++			charonservice->update_status(charonservice, CHARONSERVICE_ESP_MISMATCH);
++			return JOB_REQUEUE_NONE;
++		}
+ 	}
+ 	else
+ 	{	/* create ESP proposals with and without DH groups, let responder decide
+@@ -940,9 +1153,12 @@ android_service_t *android_service_create(android_creds_t *creds,
+ {
+ 	private_android_service_t *this;
+ 
++	__atomic_store_n(&tun_rx, 0, __ATOMIC_RELAXED);
++	__atomic_store_n(&tun_tx, 0, __ATOMIC_RELAXED);
+ 	INIT(this,
+ 		.public = {
+ 			.listener = {
++				.message = _observe_auth,
+ 				.ike_rekey = _ike_rekey,
+ 				.ike_reestablish_post = _ike_reestablish_post_redirect,
+ 				.ike_updown = _ike_updown,
+@@ -955,6 +1171,7 @@ android_service_t *android_service_create(android_creds_t *creds,
+ 		.dns_proxy = android_dns_proxy_create(),
+ 		.settings = settings,
+ 		.creds = creds,
++		.auth_stage = CHARONSERVICE_AUTH_ERROR,
+ 		.tunfd = -1,
+ 		.mtu = settings->get_int(settings, "global.mtu", ANDROID_DEFAULT_MTU),
+ 	);
+diff --git a/src/frontends/android/app/src/main/jni/libandroidbridge/charonservice.c b/src/frontends/android/app/src/main/jni/libandroidbridge/charonservice.c
+index 531fd94..f127934 100644
+--- a/src/frontends/android/app/src/main/jni/libandroidbridge/charonservice.c
++++ b/src/frontends/android/app/src/main/jni/libandroidbridge/charonservice.c
+@@ -42,7 +42,7 @@
+ #include <library.h>
+ #include <threading/thread.h>
+ 
+-#define ANDROID_DEBUG_LEVEL 1
++#define ANDROID_DEBUG_LEVEL -1
+ #define ANDROID_RETRASNMIT_TRIES 3
+ #define ANDROID_RETRANSMIT_TIMEOUT 2.0
+ #define ANDROID_RETRANSMIT_BASE 1.4
+@@ -227,7 +227,7 @@ static bool bypass_single_socket(private_charonservice_t *this, int fd)
+ 	androidjni_attach_thread(&env);
+ 
+ 	method_id = (*env)->GetMethodID(env, android_charonvpnservice_class,
+-									"protect", "(I)Z");
++									"protectTransport", "(I)Z");
+ 	if (!method_id)
+ 	{
+ 		goto failed;
+@@ -411,7 +411,7 @@ METHOD(charonservice_t, get_network_manager, network_manager_t*,
+  *
+  * @param settings			configuration settings (gets owned)
+  */
+-static void initiate(settings_t *settings)
++static void initiate(settings_t *settings, chunk_t token, chunk_t psk)
+ {
+ 	private_charonservice_t *this = (private_charonservice_t*)charonservice;
+ 
+@@ -449,6 +449,9 @@ static void initiate(settings_t *settings)
+ 	lib->plugins->reload(lib->plugins, NULL);
+ 
+ 	this->creds->clear(this->creds);
++	this->creds->add_username_password(this->creds,
++		settings->get_str(settings, "connection.username", NULL), token,
++		settings->get_str(settings, "connection.remote_id", NULL), psk);
+ 	DESTROY_IF(this->service);
+ 	this->service = android_service_create(this->creds, settings);
+ }
+@@ -687,6 +690,7 @@ JNI_METHOD(CharonVpnService, initializeCharon, jboolean,
+ 	logfile = androidjni_convert_jstring(env, jlogfile);
+ 
+ 	set_options(logfile, ipv6);
++	lib->settings->set_bool(lib->settings, "charon.follow_redirects", FALSE);
+ 	free(logfile);
+ 
+ 	if (!libipsec_init())
+@@ -772,17 +776,82 @@ JNI_METHOD(CharonVpnService, deinitializeCharon, void)
+ /**
+  * Initiate SA
+  */
+-JNI_METHOD(CharonVpnService, initiate, void,
+-	jstring jconfig)
++JNI_METHOD(CharonVpnService, initiate, jboolean,
++	jstring jhost, jstring jpeer, jstring juid, jstring jlocal, jstring jike, jstring jesp,
++	jintArray options, jbyteArray jtoken, jbyteArray jpsk)
+ {
+-	settings_t *settings;
+-	char *config;
+-
+-	config = androidjni_convert_jstring(env, jconfig);
+-	settings = settings_create_string(config);
+-	free(config);
+-
+-	initiate(settings);
++	jint values[7];
++	if (!options || (*env)->GetArrayLength(env, options) != 7)
++	{
++		return JNI_FALSE;
++	}
++	(*env)->GetIntArrayRegion(env, options, 0, 7, values);
++	if ((*env)->ExceptionCheck(env) || values[0] < 1 || values[0] > 65535 ||
++		values[1] < 300 || values[1] > 604800 || values[2] < 300 || values[2] > 604800 ||
++		values[3] < 0 || values[3] > 3600 || values[4] < 0 || values[4] > 3600 ||
++		values[5] < 1280 || values[5] > 1500)
++	{
++		return JNI_FALSE;
++	}
++	jsize nt = (*env)->GetArrayLength(env, jtoken);
++	jsize np = (*env)->GetArrayLength(env, jpsk);
++	if (nt < 1 || nt > 8192 || np < 1 || np > 4096)
++	{
++		return JNI_FALSE;
++	}
++	if (!!jike != !!jesp)
++	{
++		return JNI_FALSE;
++	}
++	char *ike = NULL, *esp = NULL;
++	if (jike)
++	{
++		ike = androidjni_convert_jstring(env, jike);
++		esp = androidjni_convert_jstring(env, jesp);
++	}
++	chunk_t token = chunk_alloc(nt), psk = chunk_alloc(np);
++	(*env)->GetByteArrayRegion(env, jtoken, 0, nt, (jbyte*)token.ptr);
++	(*env)->GetByteArrayRegion(env, jpsk, 0, np, (jbyte*)psk.ptr);
++	bool ok = !(*env)->ExceptionCheck(env);
++	if (ok)
++	{
++		char *host = androidjni_convert_jstring(env, jhost);
++		char *peer = androidjni_convert_jstring(env, jpeer);
++		char *uid = androidjni_convert_jstring(env, juid);
++		settings_t *cfg = settings_create(NULL);
++		cfg->set_str(cfg, "connection.server", host);
++		cfg->set_int(cfg, "connection.port", values[0]);
++		cfg->set_int(cfg, "connection.ike_life", values[1]);
++		cfg->set_int(cfg, "connection.esp_life", values[2]);
++		cfg->set_int(cfg, "connection.dpd", values[3]);
++		cfg->set_int(cfg, "global.nat_keepalive", values[4]);
++		cfg->set_int(cfg, "global.mtu", values[5]);
++		cfg->set_bool(cfg, "connection.fragment", values[6] != 0);
++		cfg->set_str(cfg, "connection.remote_id", peer);
++		cfg->set_str(cfg, "connection.username", uid);
++		if ((*env)->GetStringLength(env, jlocal))
++		{
++			char *local = androidjni_convert_jstring(env, jlocal);
++			cfg->set_str(cfg, "connection.local_id", local);
++			free(local);
++		}
++		if (jike)
++		{
++			cfg->set_str(cfg, "connection.ike_proposal", ike);
++			cfg->set_str(cfg, "connection.esp_proposal", esp);
++		}
++		cfg->set_str(cfg, "connection.type", "ikev2-eap");
++		cfg->set_bool(cfg, "connection.certreq", FALSE);
++		free(host);
++		free(peer);
++		free(uid);
++		initiate(cfg, token, psk);
++	}
++	free(ike);
++	free(esp);
++	chunk_clear(&token);
++	chunk_clear(&psk);
++	return ok;
+ }
+ 
+ /**
+diff --git a/src/frontends/android/app/src/main/jni/libandroidbridge/charonservice.h b/src/frontends/android/app/src/main/jni/libandroidbridge/charonservice.h
+index bcce99a..1a768df 100644
+--- a/src/frontends/android/app/src/main/jni/libandroidbridge/charonservice.h
++++ b/src/frontends/android/app/src/main/jni/libandroidbridge/charonservice.h
+@@ -62,6 +62,22 @@ enum android_vpn_state_t {
+ 	CHARONSERVICE_UNREACHABLE_ERROR,
+ 	CHARONSERVICE_CERTIFICATE_UNAVAILABLE,
+ 	CHARONSERVICE_GENERIC_ERROR,
++	CHARONSERVICE_NEGOTIATION_TIMEOUT,
++	CHARONSERVICE_PEER_ID_MISMATCH,
++	CHARONSERVICE_IKE_MISMATCH,
++	CHARONSERVICE_ESP_MISMATCH,
++	CHARONSERVICE_IPV4_MISMATCH,
++	CHARONSERVICE_FQDN_MISMATCH,
++	CHARONSERVICE_PRE_EAP_REJECT,
++	CHARONSERVICE_IDENTITY_REQUEST,
++	CHARONSERVICE_IDENTITY_RESPONSE,
++	CHARONSERVICE_METHOD_REQUEST,
++	CHARONSERVICE_METHOD_RESPONSE,
++	CHARONSERVICE_METHOD_NAK,
++	CHARONSERVICE_EAP_FAILURE,
++	CHARONSERVICE_EAP_SUCCESS,
++	CHARONSERVICE_POST_EAP_REJECT,
++	CHARONSERVICE_OTHER_REQUEST,
+ };
+ 
+ /**
+diff --git a/src/libcharon/plugins/socket_default/socket_default_socket.c b/src/libcharon/plugins/socket_default/socket_default_socket.c
+index a34bf81..6090ebb 100644
+--- a/src/libcharon/plugins/socket_default/socket_default_socket.c
++++ b/src/libcharon/plugins/socket_default/socket_default_socket.c
+@@ -767,6 +767,8 @@ static int open_socket(private_socket_default_socket_t *this,
+ 	if (!charon->kernel->bypass_socket(charon->kernel, skt, family))
+ 	{
+ 		DBG1(DBG_NET, "installing IKE bypass policy failed");
++		close(skt);
++		return -1;
+ 	}
+ 
+ 	/* enable UDP decapsulation for NAT-T sockets */
+diff --git a/src/libcharon/sa/ikev2/tasks/ike_auth.c b/src/libcharon/sa/ikev2/tasks/ike_auth.c
+index ff756cd..6d3ac96 100644
+--- a/src/libcharon/sa/ikev2/tasks/ike_auth.c
++++ b/src/libcharon/sa/ikev2/tasks/ike_auth.c
+@@ -872,12 +872,7 @@ METHOD(task_t, build_i, status_t,
+ 			message->add_notify(message, FALSE, MULTIPLE_AUTH_SUPPORTED,
+ 								chunk_empty);
+ 		}
+-		/* indicate support for EAP-only authentication */
+-		message->add_notify(message, FALSE, EAP_ONLY_AUTHENTICATION,
+-							chunk_empty);
+-		/* indicate support for RFC 6311 Message ID synchronization */
+-		message->add_notify(message, FALSE, IKEV2_MESSAGE_ID_SYNC_SUPPORTED,
+-							chunk_empty);
++		/* FortiGate profile requires responder AUTH and no RFC 6311. */
+ 		/* only use a PPK in the first round */
+ 		if (!get_ppk_i(this))
+ 		{

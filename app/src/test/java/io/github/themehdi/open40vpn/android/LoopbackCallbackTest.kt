@@ -24,6 +24,8 @@ class LoopbackCallbackTest {
             assertTrue(response.startsWith("HTTP/1.1 200"))
             assertTrue(response.contains("Cache-Control: no-store"))
             assertTrue(response.contains("Referrer-Policy: no-referrer"))
+            assertTrue(response.contains("intent://return#Intent;scheme=open40vpn;package=${BuildConfig.APPLICATION_ID};end"))
+            assertTrue(response.contains("Return to Open40VPN"))
             assertFalse(response.contains(token))
             assertFalse(response.contains("test@example.com"))
             result.get(3, TimeUnit.SECONDS).use {

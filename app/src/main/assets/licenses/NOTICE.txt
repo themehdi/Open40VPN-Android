@@ -1,0 +1,42 @@
+Open40VPN for Android
+Copyright (C) 2026 Mehdi (@themehdi) and Open40VPN contributors
+
+New project code is licensed under GPL-3.0-or-later. See LICENSE.
+
+The FortiGate IPsec SAML protocol implementation is adapted from Open40VPN
+for Linux:
+https://github.com/themehdi/Open40VPN
+Copyright (C) 2026 TimeWizard007 (upstream)
+Copyright (C) 2026 Mehdi and Open40VPN contributors (modifications)
+Original upstream:
+https://github.com/TimeWizard007/fortigate-vpn-linux-gui
+The original copyright and license notices remain applicable.
+No Fortinet proprietary source code or artwork is included.
+
+Android native components (arm64-v8a and x86_64):
+- strongSwan (GPL-2.0-or-later):
+  https://github.com/strongswan/strongswan
+  Android 2.7.0, commit 228782df3a1f6bace4fb3f1fa691fa88cec404ab.
+  The JNI bridge is modified by native/strongswan/android.patch. NetworkManager,
+  Scheduler and SimpleFetcher are adapted from this revision.
+- OpenSSL 3.5.10, Apache-2.0, commit 938b2b47eb2a7c2d12fd0f23aa14b560249883ca.
+  https://github.com/openssl/openssl
+  License texts are included in assets/licenses.
+
+Planned engine (not bundled):
+- OpenConnect (LGPL-2.1; review the selected revision and dependencies):
+  https://gitlab.com/openconnect/openconnect
+
+AndroidX and Jetpack Compose are separate third-party dependencies; see
+their published licenses. Review native library notices, license compatibility,
+source distribution and any modifications before distributing a combined APK.
+
+OkHttp and Okio (Apache License 2.0) are used for HTTPS transport.
+https://github.com/square/okhttp
+https://github.com/square/okio
+https://www.apache.org/licenses/LICENSE-2.0
+
+The launcher icon adapts the Open40VPN Linux network-node SVG. The XML
+importer follows that project's vpn_xml.py and xml_psk.py formats.
+Bouncy Castle Java 1.84 is used for Argon2id. Its license is included
+in assets/licenses/BouncyCastle.txt. https://www.bouncycastle.org/
