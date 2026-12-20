@@ -10,6 +10,10 @@ Requires Android 9 or later on ARM64 or x86_64. This release supports IKEv2/IPse
 
 ![Open40VPN for Android showing Configure VPN and About side by side](docs/screenshots/android-preview.png)
 
+The active tunnel and connection details below use fictional network settings.
+
+![Company VPN dashboard with live traffic and example tunnel addresses, DNS and routes](docs/screenshots/connection-preview.png)
+
 ## Connect for the first time
 
 1. Download and open the APK. Android may ask for permission to install from your browser or offer a Play Protect scan.
