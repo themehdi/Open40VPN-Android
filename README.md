@@ -2,9 +2,15 @@
 
 Open40VPN is an independent, open-source VPN client for FortiGate IKEv2/IPsec. Sign in through your browser using your organization’s SAML single sign-on and MFA.
 
-**[Download the signed APK · v0.1.0](https://github.com/themehdi/Open40VPN-Android/releases/download/v0.1.0/Open40VPN-0.1.0.apk)** · [Release notes and signing certificate](https://github.com/themehdi/Open40VPN-Android/releases/tag/v0.1.0)
+**[Download the signed APK · v1.1](https://github.com/themehdi/Open40VPN-Android/releases/download/v1.1/Open40VPN-1.1.apk)** · [Release notes and signing certificate](https://github.com/themehdi/Open40VPN-Android/releases/tag/v1.1)
 
 Requires Android 9 or later on ARM64 or x86_64. This release supports IKEv2/IPsec with SAML and a pre-shared key (PSK). SSL VPN is not supported.
+
+Install the full APK directly on a new device or update the official 0.1.0 app in place to keep your profiles.
+
+## Compare gateway latency
+
+Open the profile picker to see response times in milliseconds. **Lowest** highlights the shortest response without changing the order or your selection. Tap **Refresh** to check again. The app tries ICMP ping first, then a TCP connection to the configured SAML port if needed. These checks contact saved gateways without sending credentials. No reply does not mean the VPN is unavailable.
 
 ## App preview
 
@@ -31,15 +37,15 @@ Saved profiles and PSKs are encrypted using Android Keystore. Never include prof
 
 ## Verify the download
 
-SHA-256 for `Open40VPN-0.1.0.apk`
+SHA-256 for `Open40VPN-1.1.apk`
 
 ```text
-170c572fd8681db801020e767cec3d4d24e9fe77dfa67d9b661bcdf0d8733731
+d2a981431f8c851c3f0c2ab3f7b3392dc99a4ba5373dee71bc1cf641446daa8f
 ```
 
 ## Project
 
-- [Release source](https://github.com/themehdi/Open40VPN-Android/tree/v0.1.0) · [Build and signing instructions](https://github.com/themehdi/Open40VPN-Android/blob/v0.1.0/docs/release.md)
+- [Release source](https://github.com/themehdi/Open40VPN-Android/tree/v1.1) · [Build and signing instructions](https://github.com/themehdi/Open40VPN-Android/blob/v1.1/docs/release.md)
 - [Android development branch](https://github.com/themehdi/Open40VPN-Android/tree/ike-integration) · [Report an issue](https://github.com/themehdi/Open40VPN-Android/issues)
 - [Open40VPN for Linux](https://github.com/themehdi/Open40VPN) is maintained separately.
 
