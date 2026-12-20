@@ -181,12 +181,7 @@ internal fun ProfileScreen(model: SamlDiagnosticViewModel, importXml: () -> Unit
                             confirmButton = { TextButton(onClick = { model.selectXml(null); page = Page.Home }) { Text("Remove all") } },
                             dismissButton = { TextButton(onClick = { clear = false }) { Text("Cancel") } })
                     }
-                    Page.About -> {
-                        Heading("Open40VPN")
-                        Text("Android ${BuildConfig.VERSION_NAME}")
-                        Text("Open40VPN • IKEv2 / IPsec client. GPL-3.0-or-later.", color = muted)
-                        Text("Use More Details during a connection to check tunnel addresses and routes.")
-                    }
+                    Page.About -> AboutPage()
                 }
                 Spacer(Modifier.height(12.dp))
             }
@@ -321,4 +316,45 @@ private fun volume(bytes: Long): String {
 internal fun trafficRate(before: Pair<Long, Long>, after: Pair<Long, Long>, millis: Long): Pair<Long, Long> {
     fun perSecond(delta: Long) = (delta.coerceAtLeast(0) * 1000.0 / millis.coerceAtLeast(1)).toLong()
     return perSecond(after.first - before.first) to perSecond(after.second - before.second)
+}
+
+@Composable
+private fun AboutPage() {
+    val handler = androidx.compose.ui.platform.LocalUriHandler.current
+    var unavailable by remember { mutableStateOf<String?>(null) }
+    fun open(url: String) {
+        unavailable = null
+        try {
+            handler.openUri(url)
+        } catch (_: IllegalArgumentException) {
+            unavailable = url
+        } catch (_: SecurityException) {
+            unavailable = url
+        }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Image(painterResource(R.drawable.open40_node), null, Modifier.size(64.dp))
+        Column {
+            Heading("Open40VPN")
+            Text("Application: ${BuildConfig.VERSION_NAME} • Android", color = muted)
+        }
+    }
+    Text("An Android client for IKEv2/IPsec gateways with SAML sign-in through your browser.")
+    HorizontalDivider()
+    Text("Maintainer: Mehdi", fontWeight = FontWeight.SemiBold)
+    OutlinedButton(onClick = { open("https://github.com/themehdi") }) {
+        Text("GitHub: @themehdi", color = mint)
+    }
+    val project = "https://github.com/themehdi/Open40VPN-Android"
+    Text(project, color = mint, modifier = Modifier.clickable(onClickLabel = "Open Android project") {
+        open(project)
+    }.padding(vertical = 12.dp))
+    unavailable?.let { url ->
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text("Unable to open link. Copy this address into your browser:\n$url", color = amber)
+        }
+    }
+    HorizontalDivider()
+    Text("License: GNU General Public License v3.0 or later (GPL-3.0-or-later)", color = muted)
 }
