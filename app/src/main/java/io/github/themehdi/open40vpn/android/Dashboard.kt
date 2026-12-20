@@ -198,22 +198,71 @@ internal fun ProfileScreen(model: SamlDiagnosticViewModel, importXml: () -> Unit
             Text("  ▾", color = mint, fontSize = 22.sp)
         }
     }
-    if (open) AlertDialog(onDismissRequest = { open = false },
-        title = { Text("Profiles (${model.choices.size})") },
+    if (!open) return
+    val choices = model.choices
+    var refresh by remember { mutableIntStateOf(0) }
+    var values by remember(choices) { mutableStateOf<Map<Endpoint, Latency?>>(emptyMap()) }
+    var checking by remember(choices, refresh) { mutableStateOf(true) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(choices, refresh, view) {
+        val lifecycle = view.findViewTreeLifecycleOwner()?.lifecycle ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            checking = true
+            values = checkGateways(choices.map { it.gateway.endpoint() })
+            checking = false
+        }
+    }
+    val lowest = values.lowestMillis()
+    val best = if (lowest == null) null else choices.firstOrNull { values[it.gateway.endpoint()]?.ms == lowest }
+    AlertDialog(onDismissRequest = { open = false },
+        title = {
+            Column {
+                Text("Profiles (${choices.size})")
+                Text("Lower latency is better", style = MaterialTheme.typography.bodySmall, color = muted)
+                Text(when {
+                    checking -> "Checking gateways…"
+                    best == null -> "No replies · You can still connect"
+                    else -> "Lowest: $lowest ms · ${best.name}"
+                }, style = MaterialTheme.typography.bodyMedium, color = mint, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                model.choices.forEach { item ->
-                    Row(wide.clickable { model.selectXml(item); open = false }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(item.name, color = if (item === selected) mint else Color.White)
-                            Text(item.gateway.host, color = muted, fontSize = 12.sp)
+                choices.forEach { item ->
+                    key(item) {
+                        val latency = values[item.gateway.endpoint()]
+                        Row(wide.clickable { model.selectXml(item); open = false }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name, color = if (item === selected) mint else Color.White)
+                                Text(item.gateway.host, color = muted, fontSize = 12.sp)
+                            }
+                            Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(92.dp).padding(end = 6.dp)) {
+                                if (checking || latency == null) {
+                                    Text(if (checking) "…" else "No reply", color = muted, fontSize = 13.sp)
+                                    Text(" ", fontSize = 12.sp)
+                                } else {
+                                    val tint = when (latency.band) {
+                                        0 -> mint
+                                        1 -> Color(0xFFFFE082)
+                                        2 -> amber
+                                        else -> Color(0xFFFF9292)
+                                    }
+                                    Text("${latency.ms} ms", color = tint, fontWeight = FontWeight.Bold)
+                                    val winner = latency.ms == lowest
+                                    Text(if (winner) "Lowest · ${latency.method}" else latency.method,
+                                        color = if (winner) mint else muted, fontSize = 12.sp)
+                                }
+                            }
+                            RadioButton(selected = item === selected, onClick = null)
                         }
-                        RadioButton(selected = item === selected, onClick = null)
                     }
                 }
             }
-        }, confirmButton = { TextButton(onClick = { open = false }) { Text("Cancel") } })
+        },
+        dismissButton = { TextButton(onClick = { refresh++ }, enabled = !checking) { Text("Refresh") } },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Cancel") } })
 }
 
 @Composable private fun Heading(value: String) {

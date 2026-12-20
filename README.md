@@ -9,7 +9,9 @@ Open40VPN is an independent Android client for FortiGate IKEv2/IPsec using exter
 3. Check the gateway, tap **Connect**, approve Android VPN consent and complete SAML in your browser. Use **Return to Open40VPN** if your browser does not return automatically.
 4. Verify the intended routes and DNS in **More Details**. A full profile may carry all internet traffic. Use **Disconnect** when finished.
 
-Only use trusted profiles. This is an early release candidate. Device tests on the development builds do not establish production security. There is no kill switch or automatic reconnection.
+Open the profile list to compare gateway latency. **Lowest** highlights the shortest measured response without reordering profiles. **Refresh** repeats the check. A missing reply does not rule out a successful VPN connection.
+
+Only use trusted profiles. Device tests on the development builds do not establish production security. There is no kill switch or automatic reconnection.
 
 - [Privacy](docs/privacy.md)
 - [Release and signing](docs/release.md)

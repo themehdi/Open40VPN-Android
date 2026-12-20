@@ -10,7 +10,7 @@ import java.util.*;
 public class SignRelease {
     static final String ALIAS = "open40vpn";
     static final Path INPUT = Path.of("Open40VPN-unsigned.apk");
-    static final Path OUTPUT = Path.of("Open40VPN-0.1.0.apk");
+    static final Path OUTPUT = Path.of("Open40VPN-1.1.apk");
 
     static String sha256(byte[] bytes) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
@@ -29,19 +29,7 @@ public class SignRelease {
         Path dir = Path.of(System.getProperty("user.home"), "Open40VPN-signing");
         Path key = dir.resolve("Open40VPN-release.p12");
         console.printf("Private key location: %s%n", key);
-        if (!Files.exists(key)) {
-            console.printf("First release ONLY. Restore the original key if you signed an earlier release.%n");
-            check("CREATE".equals(console.readLine("Type CREATE to make your permanent key: ")), "Cancelled.");
-            Files.createDirectories(dir);
-            boolean windows = System.getProperty("os.name").startsWith("Windows");
-            Path keytool = Path.of(System.getProperty("java.home"), "bin", windows ? "keytool.exe" : "keytool");
-            console.printf("Use a unique, long password from your password manager. Enter it twice.%n");
-            int result = new ProcessBuilder(keytool.toString(), "-genkeypair", "-storetype", "PKCS12",
-                "-keystore", key.toString(), "-alias", ALIAS, "-keyalg", "RSA", "-keysize", "4096",
-                "-sigalg", "SHA256withRSA", "-validity", "12000", "-dname", "CN=Open40VPN")
-                .inheritIO().start().waitFor();
-            check(result == 0, "Key generation failed.");
-        }
+        check(Files.isRegularFile(key), "Restore the original release keystore before signing.");
         KeyStore store = KeyStore.getInstance("PKCS12");
         char[] password = console.readPassword("Signing password (same password): ");
         check(password != null, "Cancelled.");
@@ -54,6 +42,8 @@ public class SignRelease {
         }
         var cert = (X509Certificate)store.getCertificate(ALIAS);
         cert.checkValidity();
+        check(sha256(cert.getEncoded()).equals("7da66e248cc08233798e508a09eaa08e5444636a8b6dbdcb61427abb46812339"),
+            "Wrong signing certificate. Restore the original release keystore.");
         check(cert.getPublicKey() instanceof java.security.interfaces.RSAPublicKey rsa &&
             rsa.getModulus().bitLength() >= 2048, "Expected RSA certificate.");
         var signer = new ApkSigner.SignerConfig.Builder(ALIAS, privateKey, List.of(cert)).build();

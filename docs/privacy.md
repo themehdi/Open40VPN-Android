@@ -7,3 +7,7 @@ The app stores profiles and pre-shared keys encrypted on this device using Andro
 Android VPN permission allows the app to handle IP traffic. Depending on the negotiated routes, some or all traffic travels through your VPN gateway. VPN DNS may handle public names. The gateway operator can observe traffic and DNS requests according to its configuration. Traffic counters are computed locally. Open40VPN has no advertising or analytics service. The app does not provide a kill switch. After disconnection the device can resume using its regular network.
 
 For privacy questions contact the maintainer through the [project](https://github.com/themehdi/Open40VPN-Android). Never post VPN credentials or private network details publicly.
+
+## Gateway latency
+
+Opening the profile picker, returning to it or tapping **Refresh** checks saved gateways. This can resolve hostnames and expose your network IP to the gateways before you connect. The app tries ICMP first. If there is no usable reply, it times a TCP connection to the configured SAML port without sending credentials or application data. Results stay in memory. Measurements are estimates and do not predict throughput.
