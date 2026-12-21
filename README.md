@@ -1,13 +1,13 @@
 # Open40VPN for Android
 
-Open40VPN is an independent Android client for FortiGate IKEv2/IPsec using external-browser SAML, EAP-MSCHAPv2 and gateway PSK authentication. It supports Android 9 and newer on ARM64 and x86_64.
+Open40VPN is an independent FortiGate VPN client for Android 9 and newer on ARM64 and x86_64. Version 1.3 supports IKEv2/IPsec with browser SAML and [SSL VPN](docs/ssl-vpn.md) with browser SAML or username and password.
 
 ## Getting started
 
-1. Obtain the signed APK from the project's GitHub Releases when available. Check the certificate and SHA-256 fingerprint. Android may request installation permission and Google Play Protect scanning.
-2. Tap **Configure VPN** and choose FortiGate IKEv2. Import a trusted XML file or add a manual profile. The distribution package is separate from the test builds and requires a one-time setup.
-3. Check the gateway, tap **Connect**, approve Android VPN consent and complete SAML in your browser. Use **Return to Open40VPN** if your browser does not return automatically.
-4. Verify the intended routes and DNS in **More Details**. A full profile may carry all internet traffic. Use **Disconnect** when finished.
+1. Download the signed APK from [GitHub Releases](https://github.com/themehdi/Open40VPN-Android/releases/latest). Android may request installation permission and Google Play Protect scanning.
+2. Choose **Configure VPN**. For IKEv2, import a trusted XML file or add a manual profile. For SSL VPN, enter your gateway, port and optional realm. Enable **Single Sign-On (SAML)** for browser login or leave it unchecked for password login. Saving a password is optional.
+3. Verify the gateway, tap **Connect** and grant Android VPN permission. Complete the requested sign-in. Approve only FortiToken requests you initiated.
+4. Check routes and DNS under **More Details**. In split mode, public DNS outside the VPN routes can travel directly to the gateway-specified resolvers. See [privacy](docs/privacy.md). Test an internal service before relying on the connection.
 
 Open the profile list to compare gateway latency. **Lowest** highlights the shortest measured response without reordering profiles. **Refresh** repeats the check. A missing reply does not rule out a successful VPN connection.
 

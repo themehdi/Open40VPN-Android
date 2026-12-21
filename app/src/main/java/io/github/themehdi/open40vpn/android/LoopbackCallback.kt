@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
  * authenticate the peer and verify the token before reporting a connection.
  */
 internal class LoopbackCallback(
-    timeoutMillis: Long = 300_000
+    timeoutMillis: Long = 300_000,
+    private val sslPort: Int? = null
 ) : AutoCloseable {
     private val lock = Any()
     private val server = ServerSocket()
@@ -30,12 +31,13 @@ internal class LoopbackCallback(
     init {
         require(timeoutMillis in 1..300_000)
         try {
-            server.bind(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), 0), 4)
+            server.bind(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), sslPort ?: 0), 4)
             server.soTimeout = 250
             port = server.localPort
         } catch (_: IOException) {
             runCatching { server.close() }
-            throw SamlFailure("Could not bind the local SAML callback.")
+            throw SamlFailure(if (sslPort == null) "Could not bind the local SAML callback."
+                else "SSL VPN callback port is unavailable. Close other VPN sign-ins and retry.")
         }
     }
 
@@ -127,7 +129,7 @@ internal class LoopbackCallback(
             }
         }
         if (host != "127.0.0.1:$port" && !host.equals("localhost:$port", true)) return null
-        return SamlProtocol.parseCallbackTarget(parts[1])
+        return if (sslPort != null) SslLogin.callback(parts[1]) else SamlProtocol.parseCallbackTarget(parts[1])
     }
 
     /** Strict CRLF, printable ASCII only (UTF-8 callback values are percent encoded). */

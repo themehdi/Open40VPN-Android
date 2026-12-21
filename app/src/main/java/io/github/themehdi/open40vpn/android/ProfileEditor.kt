@@ -4,6 +4,8 @@ package io.github.themehdi.open40vpn.android
 import android.text.InputType
 import android.widget.EditText
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -212,4 +214,116 @@ private class Phase(pairs: String, ids: String) {
             }) { Text("Save encrypted") } },
             dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } })
     }
+}
+
+@Composable internal fun SslEditor(model: SamlDiagnosticViewModel, source: XmlProfile?,
+                                   duplicate: Boolean, done: () -> Unit) {
+    var name by remember { mutableStateOf(source?.name.orEmpty() + if (duplicate) " copy" else "") }
+    var host by remember { mutableStateOf(source?.gateway?.host.orEmpty()) }
+    var port by remember { mutableStateOf(source?.gateway?.samlPort?.toString() ?: "443") }
+    var realm by remember { mutableStateOf(source?.sslRealm.orEmpty()) }
+    var callback by remember { mutableStateOf(source?.options?.port?.toString() ?: "8020") }
+    var error by remember { mutableStateOf(false) }
+    var saml by remember(source) { mutableStateOf(source?.passwordLogin == false) }
+    var rememberLogin by remember(source) { mutableStateOf(!duplicate && source?.sealedLogin != null) }
+    var replaceLogin by remember(source) { mutableStateOf(false) }
+    var pendingLogin by remember { mutableStateOf<XmlProfile?>(null) }
+    Text("FortiGate SSL VPN", style = MaterialTheme.typography.headlineMedium)
+    Field("Profile name", name) { name = it }
+    Field("Gateway or host/realm", host) { host = it }
+    Field("SSL VPN port", port, true) { port = it }
+    Field("Realm (optional)", realm) { realm = it }
+    Row(fill.toggleable(value = saml, role = Role.Checkbox, onValueChange = {
+        saml = it
+        if (saml) rememberLogin = false
+        error = false
+    }), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = saml, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+        Text("Enable Single Sign-On (SAML)")
+    }
+    if (saml) {
+        Text("Sign in through your browser.")
+        Field("Local SAML callback port", callback, true) { callback = it }
+        Text("The callback port must match the gateway’s external browser setting. Default 8020.")
+    } else {
+        Row(fill.toggleable(value = rememberLogin, role = Role.Checkbox, onValueChange = {
+            rememberLogin = it
+            if (!it) replaceLogin = true
+        }), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = rememberLogin, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+            Text("Save username and password")
+        }
+        if (rememberLogin) {
+            Text("Encrypted on this device. MFA is still required when requested.")
+            if (!duplicate && source?.sealedLogin != null && !replaceLogin) {
+                TextButton(onClick = { replaceLogin = true }) { Text("Change saved login") }
+            }
+        } else Text("Enter your username and password when connecting.")
+    }
+    Text("Public FortiGate DNS outside split routes uses the direct network. Other DNS stays in the tunnel.")
+    if (error) Text("Check the hostname, ports and name. Realm must match the gateway path.", color = MaterialTheme.colorScheme.error)
+    Button(onClick = {
+        val saved = runCatching {
+            val (gateway, resolved) = sslAddress(host, port, realm)
+            val label = name.trim().ifBlank { gateway.host }
+            require(label.length <= 128 && label.none { it.isISOControl() })
+            val local = if (saml) callback.toInt() else source?.options?.port ?: 8020
+            require(local in 1024..65535)
+            val item = XmlProfile(label, gateway, "", ProposalProfile.AUTOMATIC, null,
+                options = ProfileOptions(port = local), sslRealm = resolved, passwordLogin = !saml)
+            when {
+                saml || !rememberLogin -> model.saveProfile(source, item, duplicate, null)
+                !duplicate && !replaceLogin && source?.sealedLogin != null && source.sameLoginScope(item) ->
+                    model.saveProfile(source, item.withLogin(source.sealedLogin), false, null)
+                else -> {
+                    pendingLogin = item
+                    false
+                }
+            }
+        }.getOrDefault(false)
+        if (saved) done() else error = pendingLogin == null
+    }, modifier = fill) { Text("Save profile") }
+    pendingLogin?.let { item ->
+        val prompt = remember(item) { LoginPrompt(item.gateway, false) }
+        LoginDialog(prompt, dismiss = { pendingLogin = null }, save = { user, password ->
+            pendingLogin = null
+            if (model.saveLoginProfile(source, item, duplicate, user, password)) done() else error = true
+        })
+    }
+}
+
+@Composable internal fun LoginDialog(prompt: LoginPrompt, dismiss: (() -> Unit)? = null,
+                                    save: ((String, CharArray) -> Unit)? = null) {
+    val context = LocalContext.current
+    var username by remember { mutableStateOf("") }
+    val secret = remember { EditText(context).apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        isSaveEnabled = false
+        importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        setTextColor(android.graphics.Color.WHITE)
+        setHintTextColor(android.graphics.Color.LTGRAY)
+        hint = if (prompt.otp) "One-time code" else "Password"
+    } }
+    DisposableEffect(secret) { onDispose { secret.text.clear() } }
+    fun cancel() { prompt.result.cancel(false); dismiss?.invoke() }
+    AlertDialog(onDismissRequest = { cancel() },
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        title = { Text(if (save != null) "Save encrypted login" else if (prompt.otp) "Verification code" else "SSL VPN sign-in") },
+        text = { Column {
+            Text("${prompt.gateway.host}:${prompt.gateway.samlPort}")
+            if (!prompt.otp) Field("Username", username) { username = it }
+            AndroidView(factory = { secret }, modifier = fill)
+        } },
+        confirmButton = { TextButton(onClick = {
+            if (secret.length() > 0 && (prompt.otp || username.isNotBlank())) {
+                val chars = CharArray(secret.length())
+                secret.text.getChars(0, chars.size, chars, 0)
+                secret.text.clear()
+                if (save != null) {
+                    try { save(username.trim(), chars) } finally { chars.fill('\u0000') }
+                } else if (!prompt.result.complete(username.trim() to chars)) chars.fill('\u0000')
+            }
+        }) { Text(if (save == null) "Sign in" else "Save") } },
+        dismissButton = { TextButton(onClick = { cancel() }) { Text("Cancel") } })
 }

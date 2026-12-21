@@ -66,7 +66,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val model = ViewModelProvider(this)[SamlDiagnosticViewModel::class.java]
         fun startProfile() {
-            if (model.protectedKey) model.start()
+            model.imported?.takeIf { it.passwordLogin }?.let {
+                org.strongswan.android.logic.CharonVpnService.connect(this, SslRequest(it.gateway, charArrayOf(), it.sslRealm, it.takeIf { profile -> profile.sealedLogin != null }))
+                return
+            }
+            if (model.protectedKey || model.imported?.sslRealm != null) model.start()
             else if (keyDialog == null) promptKey(model)
         }
         val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {

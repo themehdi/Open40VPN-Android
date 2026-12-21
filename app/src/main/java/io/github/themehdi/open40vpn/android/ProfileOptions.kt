@@ -55,8 +55,15 @@ internal class ProfileOptions(
 }
 
 internal fun XmlProfile.sameKeyScope(other: XmlProfile) =
-    gateway.host == other.gateway.host && gateway.samlPort == other.gateway.samlPort &&
+    sslRealm == null && other.sslRealm == null && gateway.host == other.gateway.host && gateway.samlPort == other.gateway.samlPort &&
         localId == other.localId && responder == other.responder && options.port == other.options.port
 
 internal fun XmlProfile.withKey(key: ByteArray?) = XmlProfile(name, gateway, localId, proposals,
-    null, responder, key, options)
+    null, responder, key, options, sslRealm, passwordLogin, sealedLogin)
+
+internal fun XmlProfile.withLogin(login: ByteArray?) = XmlProfile(name, gateway, localId, proposals,
+    encryptedKey, responder, sealedKey, options, sslRealm, passwordLogin, login)
+
+internal fun XmlProfile.sameLoginScope(other: XmlProfile) =
+    passwordLogin && other.passwordLogin && gateway.host == other.gateway.host &&
+        gateway.samlPort == other.gateway.samlPort && sslRealm == other.sslRealm

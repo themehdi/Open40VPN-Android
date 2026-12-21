@@ -14,8 +14,21 @@ internal class XmlProfile(
     val proposals: ProposalProfile, val encryptedKey: String?,
     val responder: String = "",
     val sealedKey: ByteArray? = null,
-    val options: ProfileOptions = ProfileOptions()
-)
+    val options: ProfileOptions = ProfileOptions(),
+    // null denotes IKEv2. Empty string denotes the default SSL realm.
+    val sslRealm: String? = null,
+    val passwordLogin: Boolean = false,
+    val sealedLogin: ByteArray? = null
+) {
+    init {
+        require(sealedLogin == null || (passwordLogin && sealedLogin.size in 29..8192))
+        require(!passwordLogin || sslRealm != null)
+        if (sslRealm != null) {
+            require(sslRealm.matches(Regex("[A-Za-z0-9_.-]{0,128}")))
+            require(sealedKey == null && encryptedKey == null && responder.isEmpty() && localId.isEmpty())
+        }
+    }
+}
 
 /** Read only the supported IKEv2 SAML fields. Never execute XML scripts or load XML URLs. */
 internal class XmlBatch(val profiles: List<XmlProfile>, val skipped: List<Int>)

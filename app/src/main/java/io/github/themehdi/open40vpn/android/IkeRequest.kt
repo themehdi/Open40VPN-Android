@@ -12,7 +12,7 @@ internal class IkeRequest(
     val localId: String = "",
     val proposals: ProposalProfile = ProposalProfile.AES256_SHA256,
     val options: ProfileOptions = ProfileOptions()
-) : AutoCloseable {
+) : TunnelRequest {
     companion object {
         // Restrict group names to literal identifiers, excluding strongSwan selectors.
         fun validLocalId(id: String) = id.isEmpty() ||

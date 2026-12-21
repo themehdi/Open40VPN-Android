@@ -164,6 +164,13 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         if (save(choices.map { if (it === item) replacement else it }, xmlCount)) applyProfile(replacement)
     }
 
+    internal fun saveLoginProfile(original: XmlProfile?, item: XmlProfile, duplicate: Boolean,
+                                  username: String, password: CharArray): Boolean {
+        val secured = try { store.catalog.protectLogin(item, username, password) }
+            catch (_: Exception) { return false }
+        return saveProfile(original, secured, duplicate, null)
+    }
+
     internal fun saveProfile(original: XmlProfile?, item: XmlProfile, duplicate: Boolean, key: CharArray?): Boolean {
         if (busy || storageError || (original != null && original !in choices)) return false
         val saved = try {
@@ -259,13 +266,15 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     }
 
     private var expectedPeer = ""
+    private var sslRequest: SslRequest? = null
     private var request: IkeRequest? = null
     private var expiresAt = 0L
 
     internal fun start(key: CharArray? = null) {
         if (busy) return
         CharonVpnService.status.value = "Not connected"
-        if (!protectedKey && (key == null || key.isEmpty())) {
+        val ssl = imported?.takeIf { it.sslRealm != null }
+        if (ssl == null && !protectedKey && (key == null || key.isEmpty())) {
             phase = SamlPhase.FAILED
             message = "A profile key is required."
             return
@@ -309,7 +318,9 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         message = "Contacting the SAML service over HTTPS…"
         job = viewModelScope.launch {
             try {
-                val start = withContext(Dispatchers.IO) { session.prepare(profile, installationUid()) }
+                val start = withContext(Dispatchers.IO) {
+                    if (ssl != null) session.prepareSsl(ssl) else session.prepare(profile, installationUid())
+                }
                 if (active !== session) return@launch
                 if (peerId.isBlank()) {
                     expectedPeer = automaticPeer(profile.host, session.directIpv4())
@@ -354,17 +365,23 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         val selected = proposals
         val settings = imported?.options ?: ProfileOptions()
         job = viewModelScope.launch {
+            var ssl: SslRequest? = null
             var received: IkeRequest? = null
             try {
                 withContext(Dispatchers.IO) {
-                    session.consumeForIke { profile, uid, token ->
+                    val current = imported
+                    if (current?.sslRealm != null) {
+                        session.receive().use { ssl = SslRequest(current.gateway, it.token.toCharArray()) }
+                    } else session.consumeForIke { profile, uid, token ->
                         received = IkeRequest(if (pinAddress) peer else profile.host, uid, token, peer, clientId, selected, settings)
                     }
                 }
                 if (active !== session) return@launch
                 request = received
                 received = null
-                checkNotNull(request)
+                sslRequest = ssl
+                ssl = null
+                check(request != null || sslRequest != null)
                 expiresAt = android.os.SystemClock.elapsedRealtime() + 60_000
                 phase = SamlPhase.CONFIRM
                 message = "Callback received. Return to the app within 60 seconds to continue."
@@ -377,12 +394,25 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
                 finish(session, SamlPhase.FAILED, safeError(e))
             } finally {
                 received?.close()
+                ssl?.close()
             }
         }
     }
 
     internal fun connect() {
         if (phase != SamlPhase.CONFIRM) return
+        sslRequest?.let { handoff ->
+            val session = active ?: return
+            if (android.os.SystemClock.elapsedRealtime() >= expiresAt) {
+                finish(session, SamlPhase.FAILED, "Sign-in expired. Please start again.")
+                return
+            }
+            sslRequest = null
+            job?.cancel()
+            finish(session, SamlPhase.IDLE, "")
+            CharonVpnService.connect(getApplication(), handoff)
+            return
+        }
         try {
             store.catalog.useKey(checkNotNull(imported), ::submitKey)
         } catch (_: Exception) {
@@ -418,6 +448,8 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
     private fun finish(session: SamlSession, final: SamlPhase, text: String) {
         session.close()
         if (active !== session) return
+        sslRequest?.close()
+        sslRequest = null
         request?.close()
         request = null
         active = null
@@ -452,6 +484,8 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         importJob?.cancel()
         pendingBatch = null
         active?.close()
+        sslRequest?.close()
+        sslRequest = null
         request?.close()
         request = null
         active = null

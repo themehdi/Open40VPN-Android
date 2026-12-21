@@ -17,6 +17,15 @@ internal class SamlSession(
     private var started = false
     private var ikeIdentity: Pair<GatewayProfile, String>? = null
 
+    fun prepareSsl(profile: XmlProfile): SamlStart = synchronized(lock) {
+        check(!started && !closed)
+        started = true
+        val start = SslLogin.start(profile)
+        callback = LoopbackCallback(sslPort = profile.options.port)
+        ready = true
+        start
+    }
+
     fun prepare(profile: GatewayProfile, uid: String): SamlStart {
         val listener = synchronized(lock) {
             if (closed || started) throw SamlFailure("SAML session is not available.")

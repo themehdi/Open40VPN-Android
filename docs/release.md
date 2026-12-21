@@ -1,4 +1,4 @@
-# Open40VPN 1.2 distribution
+# Open40VPN 1.3 distribution
 
 The release application ID is `io.github.themehdi.open40vpn`. The debug package retains `.android.alpha05`. The release must be configured once even on a device with an alpha installed. No app data or signing keys are transferred between packages. Android allows one active VPN per user profile.
 
@@ -20,7 +20,7 @@ Release signing happens offline. Keep secrets and signing keys outside the repos
 
 Use a trusted Windows account and JDK 17 with Java on PATH. Extract the signing kit before running Sign-Windows.cmd. Verify the ZIP hash received from the maintainer. The kit contains the unsigned APK, its SHA-256 digest, the signing sources and the unmodified Apache-2.0 library com.android.tools.build:apksig:8.13.2 from Google Maven. The JAR SHA-256 is c070ed1394629d74641aa0906f60b2ffa1ee77e6366a1f93437f59717b1aeb89.
 
-Use the original release key under `%USERPROFILE%\Open40VPN-signing\Open40VPN-release.p12`. Enter the signing password at the local prompt. The tool checks the certificate against version 0.1.0 and produces `Open40VPN-1.2.apk`. Keep encrypted backups and store the password separately.
+Use the original release key under `%USERPROFILE%\Open40VPN-signing\Open40VPN-release.p12`. Enter the signing password at the local prompt. The tool checks the certificate against version 0.1.0 and produces `Open40VPN-1.3.apk`. Keep encrypted backups and store the password separately.
 
 After VERIFIED, test the signed APK on an Android phone. Check the launcher label, Android VPN consent, profile persistence, external sign-in and return, split and full routing, DNS, counters, disconnect and Exit. Verify the APK contents match the unsigned build and confirm the public certificate fingerprint separately. Never publish the kit or keystore.
 

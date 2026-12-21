@@ -43,7 +43,7 @@ internal class ProfileCatalog(private val deviceKey: SecretKey) {
             } finally { buffer.array().fill(0) }
         }
         return XmlProfile(profile.name, profile.gateway, profile.localId, profile.proposals,
-            null, profile.responder, sealed, profile.options)
+            null, profile.responder, sealed, profile.options, profile.sslRealm, profile.passwordLogin)
     }
 
     fun useKey(item: XmlProfile, consume: (CharArray) -> Unit) {
@@ -61,11 +61,53 @@ internal class ProfileCatalog(private val deviceKey: SecretKey) {
         } finally { bytes.fill(0) }
     }
 
+    private fun loginDomain(item: XmlProfile): String {
+        require(item.passwordLogin)
+        return "open40vpn.ssl.login.v1|${item.gateway.host}|${item.gateway.samlPort}|${item.sslRealm}"
+    }
+
+    fun protectLogin(item: XmlProfile, user: String, password: CharArray): XmlProfile {
+        require(user.isNotBlank() && user.length <= 253 && user.none { it.isISOControl() })
+        require(password.size in 1..4096)
+        val name = user.toByteArray()
+        val encoded = Charsets.UTF_8.newEncoder().encode(CharBuffer.wrap(password))
+        val data = ByteBuffer.allocate(4 + name.size + encoded.remaining())
+        try {
+            data.putInt(name.size).put(name).put(encoded)
+            return item.withLogin(encrypt(data.array(), loginDomain(item)))
+        } finally {
+            data.array().fill(0)
+            encoded.array().fill(0)
+            name.fill(0)
+        }
+    }
+
+    // The portal clears the returned array immediately after building the login form.
+    fun openLogin(item: XmlProfile): Pair<String, CharArray> {
+        val data = decrypt(checkNotNull(item.sealedLogin), loginDomain(item))
+        try {
+            val input = ByteBuffer.wrap(data)
+            val length = input.int
+            require(length in 1 until input.remaining())
+            val user = String(data, 4, length, Charsets.UTF_8)
+            input.position(4 + length)
+            val decoded = Charsets.UTF_8.newDecoder().decode(input)
+            try {
+                val password = CharArray(decoded.remaining())
+                decoded.get(password)
+                return user to password
+            } finally { decoded.array().fill('\u0000') }
+        } finally { data.fill(0) }
+    }
+
     fun encode(items: List<XmlProfile>, xmlCount: Int): ByteArray {
         require(items.size in 1..1000 && xmlCount in 0..items.size)
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { out ->
-            out.writeInt(-2) // Alpha13 started with a positive item count
+            val extended = items.any { it.sslRealm != null }
+            val modes = items.any { it.passwordLogin }
+            val logins = items.any { it.sealedLogin != null }
+            out.writeInt(if (logins) -5 else if (modes) -4 else if (extended) -3 else -2)
             out.writeInt(items.size)
             out.writeInt(xmlCount)
             for (item in items) {
@@ -80,6 +122,15 @@ internal class ProfileCatalog(private val deviceKey: SecretKey) {
                 out.writeInt(item.sealedKey?.size ?: 0)
                 item.sealedKey?.let { out.write(it) }
                 item.options.write(out)
+                if (extended) {
+                    out.writeBoolean(item.sslRealm != null)
+                    item.sslRealm?.let(out::writeUTF)
+                    if (modes) out.writeBoolean(item.passwordLogin)
+                    if (logins) {
+                        out.writeInt(item.sealedLogin?.size ?: 0)
+                        item.sealedLogin?.let { out.write(it) }
+                    }
+                }
             }
         }
         return encrypt(bytes.toByteArray(), "open40vpn.profiles.v1")
@@ -90,7 +141,7 @@ internal class ProfileCatalog(private val deviceKey: SecretKey) {
         try {
             DataInputStream(bytes.inputStream()).use { input ->
                 val header = input.readInt()
-                val size = (if (header == -2) input.readInt() else header).also { require(it in 1..1000) }
+                val size = (if (header in -6..-2) input.readInt() else header).also { require(it in 1..1000) }
                 val count = input.readInt().also { require(it in 0..size) }
                 val items = List(size) {
                     val name = input.readUTF()
@@ -103,8 +154,14 @@ internal class ProfileCatalog(private val deviceKey: SecretKey) {
                     ) else ProposalProfile.AUTOMATIC
                     val length = input.readInt().also { require(it == 0 || it in 29..4124) }
                     val sealed = if (length == 0) null else ByteArray(length).also { input.readFully(it) }
-                    val options = if (header == -2) ProfileOptions.read(input) else ProfileOptions()
-                    XmlProfile(name, gateway, local, proposal, null, responder, sealed, options)
+                    val options = if (header in -6..-2) ProfileOptions.read(input) else ProfileOptions()
+                    val realm = if (header in -6..-3 && input.readBoolean()) input.readUTF() else null
+                    val direct = header in -6..-4 && input.readBoolean()
+                    val n = if (header in -6..-5) input.readInt() else 0
+                    require(n == 0 || n in 29..8192)
+                    val login = if (n == 0) null else ByteArray(n).also { input.readFully(it) }
+                    if (header == -6) input.readBoolean() // Discard alpha24 device DNS override.
+                    XmlProfile(name, gateway, local, proposal, null, responder, sealed, options, realm, direct, login)
                 }
                 require(input.read() == -1)
                 return items to count

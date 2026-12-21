@@ -1,6 +1,10 @@
 # Architecture and roadmap
 
-## First target: FortiGate IKEv2/IPsec with SAML
+## SSL VPN
+
+The [SSL VPN transport](ssl-vpn.md) shares Android VPN consent, profile selection and foreground service lifecycle with IKEv2. Its Kotlin TLS and PPP implementation handles authentication, routing and traffic independently of the native IPsec engine.
+
+## FortiGate IKEv2/IPsec with SAML
 
 Alpha14 integrates the pinned Android charon bridge and userspace libipsec. Android VpnService owns consent and creates the TUN interface. The Linux implementation remains a separate protocol reference.
 

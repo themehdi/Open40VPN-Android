@@ -61,7 +61,9 @@ internal class TunnelPolicy {
     fun ready(): Boolean = routes.isNotEmpty() && resolvers.isNotEmpty() &&
         routes.all { (network, _) -> network.size in families } &&
         families.all { family -> routes.any { it.first.size == family } } &&
-        resolvers.all { server ->
+        resolvers.all(::covers)
+
+    internal fun covers(server: ByteArray): Boolean =
             routes.any { (network, bits) ->
                 server.size == network.size && (0 until bits).all { bit ->
                     val index = bit / 8
@@ -69,5 +71,4 @@ internal class TunnelPolicy {
                     (server[index].toInt() xor network[index].toInt()) and mask == 0
                 }
             }
-        }
 }

@@ -31,10 +31,11 @@ private val amber = Color(0xFFFFBB70)
 private val muted = Color(0xFFA6BCD3)
 private val panel = Color(0xFF142437)
 private val wide = Modifier.fillMaxWidth()
-private enum class Page { Home, Configure, Manual, Edit, Duplicate, Settings, About }
+private enum class Page { Home, Configure, Ssl, Manual, Edit, Duplicate, Settings, About }
 
 @Composable
 internal fun ProfileScreen(model: SamlDiagnosticViewModel, importXml: () -> Unit, prepare: () -> Unit, exit: () -> Unit) {
+    Vpn.prompt.value?.let { prompt -> key(prompt) { LoginDialog(prompt) } }
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     var confirmExit by remember { mutableStateOf(false) }
     fun closeApp() {
@@ -72,7 +73,7 @@ internal fun ProfileScreen(model: SamlDiagnosticViewModel, importXml: () -> Unit
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text("Exit") }, onClick = {
                         menu = false
-                        if (model.busy || page in listOf(Page.Manual, Page.Edit, Page.Duplicate)) {
+                        if (model.busy || page in listOf(Page.Manual, Page.Ssl, Page.Edit, Page.Duplicate)) {
                             confirmExit = true
                         } else closeApp()
                     })
@@ -153,15 +154,20 @@ internal fun ProfileScreen(model: SamlDiagnosticViewModel, importXml: () -> Unit
                         OutlinedButton(onClick = { selected = !selected }, modifier = wide) {
                             Text("FortiGate IKEv2 / IPsec • SAML  " + if (selected) "−" else "+")
                         }
+                        OutlinedButton(onClick = { page = Page.Ssl }, modifier = wide) {
+                            Text("FortiGate SSL VPN")
+                        }
                         if (selected) {
                             Button(onClick = { page = Page.Home; importXml() }, modifier = wide) { Text("Import XML") }
                             OutlinedButton(onClick = { page = Page.Manual }, modifier = wide) { Text("Manual entry") }
                             Text("Verify the source before import. Profiles and keys are encrypted on this device. Import replaces previous XML profiles and keeps manual ones.", color = muted)
                         }
                     }
+                    Page.Ssl -> SslEditor(model, null, false) { page = Page.Home }
                     Page.Manual -> ProfileEditor(model, null, false) { page = Page.Home }
                     Page.Edit, Page.Duplicate -> if (profile != null && !model.busy) {
-                        ProfileEditor(model, profile, page == Page.Duplicate) { page = Page.Home }
+                        if (profile.sslRealm != null) SslEditor(model, profile, page == Page.Duplicate) { page = Page.Home }
+                        else ProfileEditor(model, profile, page == Page.Duplicate) { page = Page.Home }
                     }
                     Page.Settings -> {
                         Heading("Settings")
@@ -189,12 +195,23 @@ internal fun ProfileScreen(model: SamlDiagnosticViewModel, importXml: () -> Unit
     }
 }
 
+@Composable private fun ProtocolBadge(profile: XmlProfile) {
+    val ssl = profile.sslRealm != null
+    val tint = if (ssl) Color(0xFF8DCBFF) else mint
+    Surface(color = tint.copy(alpha = 0.13f), shape = RoundedCornerShape(6.dp)) {
+        Text(if (profile.passwordLogin) "SSL • Password" else if (ssl) "SSL • SAML" else "IPsec", color = tint, fontWeight = FontWeight.Bold,
+            fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+    }
+}
+
 @Composable private fun ProfilePicker(model: SamlDiagnosticViewModel, selected: XmlProfile) {
     var open by remember { mutableStateOf(false) }
     Surface(onClick = { open = true }, modifier = wide, color = panel, shape = RoundedCornerShape(16.dp)) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(selected.name, modifier = Modifier.weight(1f), fontSize = 18.sp, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(6.dp))
+            ProtocolBadge(selected)
             Text("  ▾", color = mint, fontSize = 22.sp)
         }
     }
@@ -237,6 +254,8 @@ internal fun ProfileScreen(model: SamlDiagnosticViewModel, importXml: () -> Unit
                             Column(Modifier.weight(1f)) {
                                 Text(item.name, color = if (item === selected) mint else Color.White)
                                 Text(item.gateway.host, color = muted, fontSize = 12.sp)
+                                Spacer(Modifier.height(4.dp))
+                                ProtocolBadge(item)
                             }
                             Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(92.dp).padding(end = 6.dp)) {
                                 if (checking || latency == null) {
@@ -310,6 +329,7 @@ private fun volume(bytes: Long): String {
     }
     Surface(color = panel, shape = RoundedCornerShape(26.dp), modifier = wide) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            profile?.let { ProtocolBadge(it) }
             Heading(profile?.name ?: "Open40VPN")
             Text(profile?.gateway?.host.orEmpty(), color = muted)
             Text(Vpn.status.value.substringAfterLast('\n'), color = mint)
@@ -352,12 +372,12 @@ private fun volume(bytes: Long): String {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(profile?.name.orEmpty(), fontWeight = FontWeight.Bold)
-                Text("IKEv2 / IPsec • SAML • EAP-MSCHAPv2")
-                Text("Gateway   ${profile?.gateway?.host}\nSAML port   ${profile?.gateway?.samlPort}")
+                Text(if (profile?.sslRealm != null) if (profile.passwordLogin) "SSL VPN • Password • PPP over TLS" else "SSL VPN • SAML • PPP over TLS" else "IKEv2 / IPsec • SAML • EAP-MSCHAPv2")
+                Text("Gateway   ${profile?.gateway?.host}\nPort   ${profile?.gateway?.samlPort}")
                 Text(Vpn.status.value)
                 Text("Received   ${volume(total.first)}\nSent   ${volume(total.second)}")
                 Text(Vpn.details())
-                Text("Configured proposals\n${profile?.proposals?.description.orEmpty()}", color = muted)
+                if (profile?.sslRealm == null) Text("Configured proposals\n${profile?.proposals?.description.orEmpty()}", color = muted)
             }
         }, confirmButton = { TextButton(onClick = { details = false }) { Text("Close") } })
 }
@@ -389,7 +409,7 @@ private fun AboutPage() {
             Text("Application: ${BuildConfig.VERSION_NAME} • Android", color = muted)
         }
     }
-    Text("An Android client for IKEv2/IPsec gateways with SAML sign-in through your browser.")
+    Text("An Android client for IKEv2/IPsec and SSL VPN gateways with browser SAML or direct SSL VPN sign-in.")
     HorizontalDivider()
     Text("Maintainer: Mehdi", fontWeight = FontWeight.SemiBold)
     OutlinedButton(onClick = { open("https://github.com/themehdi") }) {

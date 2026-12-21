@@ -14,7 +14,7 @@
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:exported="true" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User initiated IKEv2 VPN tunnel with Android VpnService" />
+                android:value="User initiated IKEv2 or SSL VPN tunnel with Android VpnService" />
             <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false" />
         </service>

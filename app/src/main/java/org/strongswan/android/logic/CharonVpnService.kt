@@ -2,6 +2,11 @@
 package org.strongswan.android.logic
 
 import android.app.*
+import io.github.themehdi.open40vpn.android.LoginPrompt
+import io.github.themehdi.open40vpn.android.FortiSsl
+import io.github.themehdi.open40vpn.android.PortalDenied
+import io.github.themehdi.open40vpn.android.SslRequest
+import io.github.themehdi.open40vpn.android.TunnelRequest
 import android.content.Intent
 import io.github.themehdi.open40vpn.android.TunnelPolicy
 import io.github.themehdi.open40vpn.android.ProfileOptions
@@ -22,7 +27,7 @@ class CharonVpnService : VpnService() {
         private val main = Handler(Looper.getMainLooper())
         // Native charon is process-global. Never overlap initialize and deinitialize.
         private val worker = Executors.newSingleThreadExecutor()
-        private var pending: IkeRequest? = null
+        private var pending: TunnelRequest? = null
         private var active: CharonVpnService? = null
         internal val status = mutableStateOf("Not connected")
         internal fun details() = active?.sessionInfo.orEmpty()
@@ -30,14 +35,16 @@ class CharonVpnService : VpnService() {
         internal fun counters(): Pair<Long, Long>? {
             val service = active ?: return null
             if (!service.established || service.stopping) return null
+            service.ssl?.let { return it.counters() }
             return service.tunnelBytes(true) to service.tunnelBytes(false)
         }
+        internal val prompt = mutableStateOf<LoginPrompt?>(null)
         internal val busy = mutableStateOf(false)
 
         @JvmStatic fun getAndroidVersion() = android.os.Build.VERSION.RELEASE
         @JvmStatic fun getDeviceString() = "Android"
 
-        internal fun connect(context: android.content.Context, request: IkeRequest) {
+        internal fun connect(context: android.content.Context, request: TunnelRequest) {
             if (busy.value) return request.close()
             pending = request
             busy.value = true
@@ -73,6 +80,7 @@ class CharonVpnService : VpnService() {
     private external fun tunnelBytes(receive: Boolean): Long
     private external fun deinitializeCharon()
 
+    private var ssl: FortiSsl? = null
     private var initialized = false // worker only
     @Volatile private var stopping = false
     @Volatile private var tunReady = false
@@ -97,7 +105,7 @@ class CharonVpnService : VpnService() {
             return START_NOT_STICKY
         }
         active = this
-        expectedIpv4 = request.peer.all { it in '0'..'9' || it == '.' }
+        expectedIpv4 = request is IkeRequest && request.peer.all { it in '0'..'9' || it == '.' }
         try {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
@@ -108,6 +116,65 @@ class CharonVpnService : VpnService() {
             finish("Foreground service unavailable")
             return START_NOT_STICKY
         }
+        if (request is SslRequest) {
+            val tunnel = FortiSsl(this, { waiting ->
+                main.post {
+                    if (active === this && !stopping && !established) {
+                        status.value = if (waiting) "Waiting for FortiToken approval…" else "Establishing SSL VPN…"
+                    }
+                }
+            }) login@{ otp ->
+                if (!otp && request.savedProfile != null) {
+                    return@login io.github.themehdi.open40vpn.android.ProfileStore(this).catalog.openLogin(request.savedProfile)
+                }
+                val challenge = LoginPrompt(request.gateway, otp)
+                main.post {
+                    if (active === this && !stopping) prompt.value = challenge
+                    else challenge.result.cancel(false)
+                }
+                try {
+                    challenge.result.get()
+                } finally {
+                    main.post { if (prompt.value === challenge) prompt.value = null }
+                }
+            }
+            ssl = tunnel
+            status.value = "Establishing SSL VPN…"
+            main.postDelayed({
+                if (active === this && !established) finish("SSL VPN setup timed out")
+            }, if (request.directRealm == null) 60000L else 180000L)
+            worker.execute {
+                try {
+                    request.use {
+                        tunnel.run(it) { summary, details ->
+                            main.post {
+                                if (active === this && !stopping) {
+                                    sessionInfo = details
+                                    established = true
+                                    started.value = android.os.SystemClock.elapsedRealtime()
+                                    status.value = "SSL VPN • PPP established\n$summary"
+                                    try { startForeground(5, notification()) }
+                                    catch (_: RuntimeException) { finish("VPN notification unavailable") }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: java.util.concurrent.CancellationException) {
+                    main.post { finish("Sign-in cancelled") }
+                } catch (_: PortalDenied) {
+                    main.post { finish("SSL VPN tunnel denied. Check tunnel mode, realm and portal permissions.") }
+                } catch (_: javax.net.ssl.SSLException) {
+                    main.post { finish("SSL VPN TLS failed. Check gateway and certificate.") }
+                } catch (_: Exception) {
+                    main.post { finish(tunnel.stage) }
+                } finally {
+                    tunnel.close()
+                    main.post { finish(tunnel.stage) }
+                }
+            }
+            return START_NOT_STICKY
+        }
+        check(request is IkeRequest)
         main.postDelayed({
             if (active === this && !established) finish("IKE connection timed out")
         }, 60000)
@@ -198,6 +265,9 @@ class CharonVpnService : VpnService() {
     private fun finish(reason: String) {
         if (active !== this || stopping) return
         stopping = true
+        prompt.value?.result?.cancel(false)
+        prompt.value = null
+        ssl?.close()
         started.value = 0L
         status.value = "Disconnecting…"
         worker.execute {

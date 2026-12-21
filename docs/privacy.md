@@ -8,6 +8,23 @@ Android VPN permission allows the app to handle IP traffic. Depending on the neg
 
 For privacy questions contact the maintainer through the [project](https://github.com/themehdi/Open40VPN-Android). Never post VPN credentials or private network details publicly.
 
+## SSL VPN development builds
+
+The SSL VPN browser flow receives a one-time session ID on a local callback port and exchanges it at the configured HTTPS gateway. The session ID and portal cookie are held in memory only. Browser history and sign-in cookies remain under browser control. See [SSL VPN](ssl-vpn.md) for limitations.
+
 ## Gateway latency
 
 Opening the profile picker, returning to it or tapping **Refresh** checks saved gateways. This can resolve hostnames and expose your network IP to the gateways before you connect. The app tries ICMP first. If there is no usable reply, it times a TCP connection to the configured SAML port without sending credentials or application data. Results stay in memory. Measurements are estimates and do not predict throughput.
+
+For direct SSL VPN logins, **Save username and password** is off by default.
+When enabled, the app encrypts the credentials using Android Keystore and stores
+them in its private no-backup catalog. Anyone able to use the unlocked app can
+initiate a connection with this login. Gateway MFA still applies. The app does
+not store MFA codes or approvals. Uncheck the option and save the profile,
+switch to SAML and save, or delete the profile to remove the stored login.
+Duplicating a profile does not copy the login.
+
+On SSL split tunnels with exclusively public DNS servers outside the assigned
+routes, DNS queries (including internal names) go directly to the FortiGate
+specified resolvers over the underlying network. Those queries can be visible
+to the network operator. No device resolver is substituted. See [SSL VPN](ssl-vpn.md).

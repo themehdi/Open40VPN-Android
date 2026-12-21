@@ -13,14 +13,14 @@ android {
         minSdk = 28
         targetSdk = 36
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
-        versionCode = 19
-        versionName = "1.2"
+        versionCode = 27
+        versionName = "1.3"
     }
 
     buildTypes {
         debug {
             applicationIdSuffix = ".android.alpha05"
-            versionNameSuffix = "-alpha17"
+            versionNameSuffix = "-alpha25"
         }
         release {
             isDebuggable = false
