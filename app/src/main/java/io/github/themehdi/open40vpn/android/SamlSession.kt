@@ -7,6 +7,7 @@ internal class SamlSession(
     private val transport: SamlBootstrapTransport = Http11SamlBootstrapTransport(),
     private val listenerFactory: () -> LoopbackCallback = { LoopbackCallback() }
 ) : AutoCloseable {
+    fun bootstrapPath() = transport.bootstrapPath()
     fun directIpv4() = transport.directIpv4()
 
     private val lock = Any()

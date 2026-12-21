@@ -302,7 +302,8 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
             if (!save(choices.map { if (it === current) replacement else it }, xmlCount)) return
             imported = replacement
         }
-        val session = SamlSession()
+        val mobile = if (peerId.isBlank()) MobileGateway.current(getApplication()) else null
+        val session = SamlSession(Http11SamlBootstrapTransport(mobile = mobile))
         active = session
         phase = SamlPhase.BOOTSTRAPPING
         message = "Contacting the SAML service over HTTPS…"
@@ -339,7 +340,8 @@ class SamlDiagnosticViewModel(application: Application) : AndroidViewModel(appli
         launchExpiry?.cancel()
         launchExpiry = null
         phase = SamlPhase.WAITING
-        message = "Complete SSO in the browser, then return here."
+        message = "Complete SSO in the browser, then return here." +
+            (session.bootstrapPath()?.let { "\nInitial HTTPS connection: $it" } ?: "")
         try {
             launch(start.url)
         } catch (_: Exception) {

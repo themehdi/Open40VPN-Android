@@ -37,6 +37,8 @@ class SamlBootstrapTransportTest {
 
     private fun withServer(
         san: String = "127.0.0.1",
+        mobile: MobileGateway? = null,
+        bindHost: String = "127.0.0.1",
         block: (MockWebServer, Http11SamlBootstrapTransport) -> Unit
     ) {
         val certificate = HeldCertificate.Builder()
@@ -47,18 +49,46 @@ class SamlBootstrapTransportTest {
         val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
         MockWebServer().use { server ->
             server.useHttps(serverTls.sslSocketFactory(), false)
-            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            server.start(InetAddress.getByName(bindHost), 0)
             val client = OkHttpClient.Builder()
+                .apply {
+                    if (mobile != null) dns(object : okhttp3.Dns {
+                        override fun lookup(hostname: String) =
+                            if (bindHost == "::1") listOf(InetAddress.getByName("::1"), InetAddress.getByName("127.0.0.1"))
+                            else listOf(InetAddress.getByName(bindHost))
+                    })
+                }
                 .sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager)
                 .build()
             try {
-                block(server, Http11SamlBootstrapTransport(client))
+                block(server, Http11SamlBootstrapTransport(client, mobile))
             } finally {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()
             }
         }
     }
+
+    @Test fun mobileDualStackCanBootstrapOnIpv6EvenWithAnARecord() =
+        withServer("vpn.example.com", MobileGateway(null), "::1") { server, transport ->
+            val profile = GatewayProfile.parse("vpn.example.com", server.port.toString())
+            server.enqueue(MockResponse().setBody(html))
+            assertEquals(html, transport.fetch(SamlProtocol.bootstrapRequest(profile, uid, 49152)) { false })
+            assertEquals("IPv6", transport.bootstrapPath())
+            assertEquals(null, transport.directIpv4())
+            assertEquals("vpn.example.com:${server.port}", server.takeRequest().getHeader("Host"))
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test fun mobileIpv4PreservesHostnameAndSendsOnce() =
+        withServer("vpn.example.com", MobileGateway(null)) { server, transport ->
+            val profile = GatewayProfile.parse("vpn.example.com", server.port.toString())
+            server.enqueue(MockResponse().setBody(html))
+            assertEquals(html, transport.fetch(SamlProtocol.bootstrapRequest(profile, uid, 49152)) { false })
+            assertEquals("127.0.0.1", transport.directIpv4())
+            assertEquals("vpn.example.com:${server.port}", server.takeRequest().getHeader("Host"))
+            assertEquals(1, server.requestCount)
+        }
 
     @Test fun sendsExactHttp11RequestOverVerifiedTls() = withServer { server, transport ->
         server.enqueue(MockResponse().setBody(html))

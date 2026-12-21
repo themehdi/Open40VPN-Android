@@ -10,7 +10,7 @@ import java.util.*;
 public class SignRelease {
     static final String ALIAS = "open40vpn";
     static final Path INPUT = Path.of("Open40VPN-unsigned.apk");
-    static final Path OUTPUT = Path.of("Open40VPN-1.1.apk");
+    static final Path OUTPUT = Path.of("Open40VPN-1.2.apk");
 
     static String sha256(byte[] bytes) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));

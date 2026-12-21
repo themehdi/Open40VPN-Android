@@ -35,6 +35,7 @@ internal class SamlFailure(message: String) : IOException(message)
 
 internal fun interface SamlBootstrapTransport {
     fun directIpv4(): String? = null
+    fun bootstrapPath(): String? = null
     fun fetch(request: BootstrapRequest, cancelled: () -> Boolean): String
 }
 
@@ -45,13 +46,18 @@ internal fun interface SamlBootstrapTransport {
  * A base client with test-only trust roots may be supplied by JVM tests.
  */
 internal class Http11SamlBootstrapTransport(
-    private val baseClient: OkHttpClient = OkHttpClient()
+    private val baseClient: OkHttpClient = OkHttpClient(),
+    private val mobile: MobileGateway? = null
 ) : SamlBootstrapTransport {
     private var verifiedAddress: String? = null
+    private var verifiedPath: String? = null
+    override fun bootstrapPath() = verifiedPath
     override fun directIpv4() = verifiedAddress
 
     override fun fetch(request: BootstrapRequest, cancelled: () -> Boolean): String {
         verifiedAddress = null
+        verifiedPath = null
+        var path: String? = null
         var endpoint: String? = null
         ensureActive(cancelled)
         val url = request.url.toASCIIString().toHttpUrlOrNull()
@@ -75,9 +81,21 @@ internal class Http11SamlBootstrapTransport(
             .eventListener(object : EventListener() {
                 override fun connectionAcquired(call: Call, connection: okhttp3.Connection) {
                     val address = connection.socket().inetAddress
+                    // Observe the established TLS socket only. Leave address selection to
+                    // the default client so SAML can use the carrier's IPv6 path.
+                    path = null
                     endpoint = if (connection.route().proxy.type() == java.net.Proxy.Type.DIRECT &&
-                        connection.handshake() != null && address is java.net.Inet4Address
-                    ) address.hostAddress else null
+                        connection.handshake() != null
+                    ) {
+                        if (address is java.net.Inet4Address) {
+                            path = "IPv4"
+                            address.hostAddress
+                        } else {
+                            val translated = mobile?.translatedPeer(address)
+                            path = if (translated != null) "IPv6 / NAT64" else "IPv6"
+                            translated
+                        }
+                    } else null
                 }
                 override fun requestHeadersStart(call: Call) { phase = Phase.SEND }
                 override fun requestBodyEnd(call: Call, byteCount: Long) { phase = Phase.RESPONSE }
@@ -118,7 +136,10 @@ internal class Http11SamlBootstrapTransport(
                     return Charsets.UTF_8.newDecoder()
                         .onMalformedInput(CodingErrorAction.REPORT)
                         .onUnmappableCharacter(CodingErrorAction.REPORT)
-                        .decode(ByteBuffer.wrap(bytes)).toString().also { verifiedAddress = endpoint }
+                        .decode(ByteBuffer.wrap(bytes)).toString().also {
+                            verifiedAddress = endpoint
+                            verifiedPath = path
+                        }
                 } catch (_: java.nio.charset.CharacterCodingException) {
                     throw SamlFailure("The SAML service response was not valid UTF-8.")
                 } finally {

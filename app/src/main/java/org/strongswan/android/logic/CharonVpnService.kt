@@ -81,6 +81,7 @@ class CharonVpnService : VpnService() {
     @Volatile private var sessionInfo = ""
     @Volatile private var routeStatus = ""
     private var established = false
+    private var expectedIpv4 = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
@@ -96,6 +97,7 @@ class CharonVpnService : VpnService() {
             return START_NOT_STICKY
         }
         active = this
+        expectedIpv4 = request.peer.all { it in '0'..'9' || it == '.' }
         try {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
@@ -180,7 +182,9 @@ class CharonVpnService : VpnService() {
                 4 -> "Gateway authentication failed. Verify the PSK and the gateway authentication method."
                 10 -> "Gateway ID mismatch. Confirm the FortiGate responder ID with your administrator."
                 11 -> "Phase 1 proposal mismatch. Check IKE encryption, integrity and DH."
-                13 -> "Gateway ID mismatch. The peer claimed an IPv4 address. Confirm the responder IP with your administrator."
+                13 -> if (expectedIpv4)
+                    "Gateway ID mismatch. The responder claimed a different IPv4 address. Verify the configured ID with your administrator."
+                else "Gateway ID mismatch. Expected a hostname but received an IPv4 ID. Ask your administrator for the verified responder ID."
                 14 -> "Gateway ID mismatch. The peer claimed a hostname. Confirm the responder hostname with your administrator."
                 12 -> "Phase 2 proposal mismatch. Check ESP encryption, integrity and PFS."
                 5 -> "Gateway lookup failed"
